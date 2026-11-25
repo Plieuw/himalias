@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.57.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.58.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -808,16 +808,17 @@ void renderAudio() {
     // v1.43: react to sustained load, not to the single busy tick of a new
     // note (phrase analysis runs then): > 3 hot ticks within ~32 ticks
     static uint16_t hot = 0;
-    if(load > budget){                                         // v1.53: an overrun: one player less at once
-      if(strings.maxVoices > 1) strings.maxVoices--;
-      hot = 0; calm = 0;
-    } else if(load > budget * 9 / 10){
-      hot += 32;
+    // v1.58: more headroom (the module ran just too full): sustained load
+    // above 80 % or two overruns close together cost a player; a single
+    // busy tick of a new note does not. A player comes back after ~2 s
+    // below 60 %.
+    if(load > budget * 8 / 10){
+      hot += (load > budget) ? 64 : 32;
       if(hot > 96){ if(strings.maxVoices > 1) strings.maxVoices--; hot = 0; }
       calm = 0;
     } else {
       if(hot) hot--;
-      if(load < budget * 7 / 10){
+      if(load < budget * 6 / 10){
         if(++calm > 95000 && strings.maxVoices < STR_VOICES){ strings.maxVoices++; calm = 0; }
       } else calm = 0;
     }

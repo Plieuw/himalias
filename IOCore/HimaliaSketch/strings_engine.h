@@ -363,6 +363,8 @@ struct StrSym {
   uint8_t fam;
   uint8_t n;                      // strings this instrument has
   uint32_t idle;                  // samples without input (rung out -> skipped)
+  float acc, oPrev, oCur;         // v1.58: half rate (input pair average, output interpolation)
+  uint8_t ph;
 };
 
 // ------------------------------------------------------------------ HAESE natural default
@@ -784,6 +786,7 @@ static inline void stringsInit(StringsEngine &s) {
       y.len[j] = 200.0f; y.off[j] = 200; y.fr[j] = 0.0f; y.g[j] = 0.0f; y.lp[j] = 0.0f;
     }
     y.in = y.out = 0.0f; y.w = 0; y.fam = FAM_VIOLIN; y.n = 4; y.idle = 0;
+    y.acc = y.oPrev = y.oCur = 0.0f; y.ph = 0;
   }
   {                                                         // air band: 4th order highpass 9.5 kHz
     StrAir &a = s.airF;
@@ -1309,13 +1312,13 @@ static inline void stringsControl(StringsEngine &s) {
       for (int j = 0; j < y.n; j++) if (STR_OPEN[f][j] * s.tuneRatio <= notes[k] * 1.01f) played = j;
       for (int j = 0; j < y.n; j++) {
         const float hz = STR_OPEN[f][j] * s.tuneRatio;
-        y.len[j] = strClamp(STR_SR / hz - 0.6f, 8.0f, (float)(STR_SYM_LEN - 4));   // minus the loop filter delay
+        y.len[j] = strClamp(0.5f * STR_SR / hz - 0.19f, 8.0f, (float)(STR_SYM_LEN - 4));   // v1.58: half rate, minus the loop filter delay
         { const uint16_t li = (uint16_t)y.len[j]; const float lf = y.len[j] - (float)li;      // v1.46
           if (lf > 0.0f) { y.off[j] = (uint16_t)(li + 1); y.fr[j] = 1.0f - lf; } else { y.off[j] = li; y.fr[j] = 0.0f; } }
         y.g[j] = (j == played) ? 0.9f
                : powf(0.001f, 1.0f / (STR_SYM_RING[f] * (s.mute ? 0.5f : 1.0f) * hz));
       }
-      y.in = 0.02f * STR_SYM_GAIN[f];
+      y.in = 0.04f * STR_SYM_GAIN[f];   // v1.58: half rate: half the input samples, same resonance
       y.out = STR_SYM_LEVEL * (s.mute ? 0.5f : 1.0f);
     }
   }
@@ -1333,9 +1336,20 @@ static inline __attribute__((always_inline)) float strRead(const float *buf, uin
 }
 
 // the open strings: feedback combs (all harmonics), highs damped in the loop
+// v1.58: they run at half the sample rate (the CPU budget on the module was
+// just too tight): a pair of input samples is averaged, the output is
+// interpolated; the loop filter is retuned so they ring the same.
+static inline float strSymCore(StrSym &y, float x);
 static inline float strSymTick(StrSym &y, float x) {
+  if (!y.ph) { y.acc = x; y.ph = 1; return 0.5f * (y.oPrev + y.oCur); }
+  y.ph = 0;
+  y.oPrev = y.oCur;
+  y.oCur = strSymCore(y, 0.5f * (y.acc + x));
+  return y.oPrev;
+}
+static inline float strSymCore(StrSym &y, float x) {
   // nothing coming in for 4 s: the open strings have rung out, skip them
-  if (x == 0.0f) { if (y.idle < (uint32_t)(4.0f * STR_SR)) y.idle++; else return 0.0f; }
+  if (x == 0.0f) { if (y.idle < (uint32_t)(2.0f * STR_SR)) y.idle++; else return 0.0f; }
   else y.idle = 0;
   const float in = x * y.in;
   float out = 0.0f;
@@ -1346,7 +1360,7 @@ static inline float strSymTick(StrSym &y, float x) {
     const float fr = y.fr[j];
     const int i1 = (i0 + 1 >= STR_SYM_LEN) ? 0 : i0 + 1;
     const float r = y.buf[j][i0] + (y.buf[j][i1] - y.buf[j][i0]) * fr;
-    y.lp[j] += (r - y.lp[j]) * 0.6f;
+    y.lp[j] += (r - y.lp[j]) * 0.84f;                         // v1.58: 1 - 0.4^2: the full-rate 0.6 at half rate
     y.buf[j][w] = in + y.g[j] * y.lp[j];
     out += r;
   }
@@ -2038,7 +2052,9 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
   for (int f = 0; f < STR_FAMILIES; f++) {
     StrMode *m = s.body[f];
     float x = famBus[f];
-    if (!solo) {
+    if (!solo && x == 0.0f && !((s.famUsed >> f) & 1)) {      // v1.58: a family not playing: no peak filter work
+      s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f;
+    } else if (!solo) {
       // v1.48: the half-rate strings lose a little presence around 2 kHz:
       // a peak (+4 dB at 2.2 kHz, Q 0.8) per section gives it back
       static const float b0 = 1.0728f, b1 = -1.6779f, b2 = 0.6784f, a1 = -1.6779f, a2 = 0.7512f;
@@ -2097,6 +2113,7 @@ static inline void stringsClear(StringsEngine &s) {
     for (int n = 0; n < STR_SYM_LEN; n++) s.sym[k].buf[j][n] = 0.0f;
     s.sym[k].lp[j] = 0.0f;
   }
+  for (int k = 0; k < 2; k++) { s.sym[k].acc = s.sym[k].oPrev = s.sym[k].oCur = 0.0f; }
   for (int i = 0; i < STR_VOICES; i++) {
     StrVoice &v = s.v[i];
     for (int k = 0; k < STR_NECK_LEN; k++) v.neck[k] = 0;
