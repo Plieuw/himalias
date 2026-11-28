@@ -525,6 +525,8 @@ struct StringsEngine {
   uint8_t  barPulses;             // v1.34: heavy-beat spacing in pulses (0 = unknown)
   float vibHz, tremHz;            // current vibrato rate, tremolo cycle rate
   float dcx, dcy, level;
+  float hpA[STR_FAMILIES];        // v1.59: radiation highpass per family (no attack plop)
+  float hpS[STR_FAMILIES + 1][4]; // its states (x1, y1, x2, y2); [STR_FAMILIES] = the soloist
   uint8_t famUsed;                // bodies with players
   uint32_t rng;
 };
@@ -800,6 +802,11 @@ static inline void stringsInit(StringsEngine &s) {
   s.gatePrev = false;
   s.slope = 3.0f; s.loss = 0.95f; s.bridgeK = 0.7f; s.lenComp = 0.0f;
   s.dcx = s.dcy = 0; s.level = 1.0f; s.famUsed = 1;
+  // v1.59: a body does not radiate below its lowest notes: the bow's
+  // one-sided push at the attack (a bump of ~20 ms) came out as a plop.
+  // 12 dB/oct at half the family's lowest open string (-1.9 dB on that note)
+  for (int f = 0; f < STR_FAMILIES; f++) s.hpA[f] = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / STR_SR);
+  for (int f = 0; f <= STR_FAMILIES; f++) for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f;
 }
 
 // phase delay (samples) of y += (x - y) * k at frequency f
@@ -1339,6 +1346,12 @@ static inline __attribute__((always_inline)) float strRead(const float *buf, uin
 // v1.58: they run at half the sample rate (the CPU budget on the module was
 // just too tight): a pair of input samples is averaged, the output is
 // interpolated; the loop filter is retuned so they ring the same.
+// v1.59: two one-pole highpasses in a row (12 dB/oct)
+static inline float strHp2(float *z, float a, float x) {
+  const float y1 = a * (z[1] + x - z[0]);    z[0] = x;  z[1] = y1;
+  const float y2 = a * (z[3] + y1 - z[2]);   z[2] = y1; z[3] = y2;
+  return y2;
+}
 static inline float strSymCore(StrSym &y, float x);
 static inline float strSymTick(StrSym &y, float x) {
   if (!y.ph) { y.acc = x; y.ph = 1; return 0.5f * (y.oPrev + y.oCur); }
@@ -2037,6 +2050,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
   //      full mix = lead + divisi.
   float lead = 0.0f;
   if (solo) {
+    leadBus = strHp2(s.hpS[STR_FAMILIES], s.hpA[leadFam], leadBus);
     StrMode *m = s.bodyLead[leadFam];
     float y = leadBus * s.bodyDirect[leadFam];
     for (int k = 0; k < STR_BODY_MODES; k++) {
@@ -2052,6 +2066,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
   for (int f = 0; f < STR_FAMILIES; f++) {
     StrMode *m = s.body[f];
     float x = famBus[f];
+    if (x != 0.0f || fabsf(s.hpS[f][3]) > 1e-9f) x = strHp2(s.hpS[f], s.hpA[f], x);   // v1.59: no plop
     if (!solo && x == 0.0f && !((s.famUsed >> f) & 1)) {      // v1.58: a family not playing: no peak filter work
       s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f;
     } else if (!solo) {
@@ -2114,6 +2129,7 @@ static inline void stringsClear(StringsEngine &s) {
     s.sym[k].lp[j] = 0.0f;
   }
   for (int k = 0; k < 2; k++) { s.sym[k].acc = s.sym[k].oPrev = s.sym[k].oCur = 0.0f; }
+  for (int f = 0; f <= STR_FAMILIES; f++) for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f;
   for (int i = 0; i < STR_VOICES; i++) {
     StrVoice &v = s.v[i];
     for (int k = 0; k < STR_NECK_LEN; k++) v.neck[k] = 0;
