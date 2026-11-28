@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.63.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.64.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -959,45 +959,7 @@ void loop() {
   // sequencer can step through them); 0 V / unpatched = the knob's choice
   static uint16_t art_state = 0;
   int art = (int)selectHyst(art_poti, 150, 3900, ART_KNOB_STEPS - 1, art_state);
-  // v1.63: CLOCK on the ARTIC CV jack. Regular pulses (rising above 2.5 V,
-  // 3 intervals in a row within 15 %, 40 ms ... 2 s apart) make it the clock
-  // input: the rhythm analysis takes its grid and beat from it and the jack
-  // no longer steps the articulation. Built for analog clocks that wander:
-  // every edge re-aligns the beat at once, the tempo follows each interval
-  // half-way (a drift is caught within 2-3 pulses), a real tempo jump locks
-  // after 2 matching intervals. No edge for 3 pulses (or 2.5 s): back to
-  // articulation CV.
-  static bool clk_on = false;
-  {
-    static bool hi = false;
-    static uint32_t last = 0, iv[3] = {0, 0, 0}, cand = 0;
-    static uint8_t ivn = 0;
-    static float P = 0.0f;
-    const uint32_t now = strings.now;
-    const float v = art_jack < 4000 ? cvVolts(art_jack) : 0.0f;
-    if(!hi && v > 2.5f){
-      hi = true;
-      const uint32_t d = now - last; last = now;
-      const bool inRange = d >= (uint32_t)(0.04f * samplerate) && d <= (uint32_t)(2.0f * samplerate);
-      if(!clk_on){
-        iv[ivn % 3] = d; ivn++;
-        bool regular = ivn >= 4;
-        const float avg = (iv[0] + iv[1] + iv[2]) * (1.0f / 3.0f);
-        for(int i = 0; i < 3 && regular; i++)
-          if(iv[i] < (uint32_t)(0.04f * samplerate) || iv[i] > (uint32_t)(2.0f * samplerate) || fabsf(iv[i] - avg) > 0.15f * avg) regular = false;
-        if(regular){ clk_on = true; P = avg; cand = 0; }
-      } else if(inRange){
-        if(fabsf((float)d - P) < 0.4f * P){ P += 0.5f * ((float)d - P); cand = 0; }        // drift: follow fast
-        else if(cand && fabsf((float)d - (float)cand) < 0.15f * (float)cand){ P = (float)d; cand = 0; }  // new tempo, confirmed
-        else cand = d;
-      }
-      if(clk_on){ strings.extPulse = (uint32_t)P; strings.extEdgeT = now; }   // the beat re-aligns on every edge
-    } else if(hi && v < 1.0f) hi = false;
-    if(clk_on && now - last > (uint32_t)fminf(3.0f * P, 2.5f * samplerate)){
-      clk_on = false; strings.extPulse = 0; ivn = 0;
-    }
-  }
-  const bool art_cv = art_jack < 4000 && !clk_on;                 // normalled jack reads above 4000
+  const bool art_cv = art_jack < 4000;                            // normalled jack reads above 4000
   if(art_cv) art += (int)lroundf(cvVolts(art_jack));
   if(art < 0) art = 0;
   if(art > ART_KNOB_STEPS - 1) art = ART_KNOB_STEPS - 1;

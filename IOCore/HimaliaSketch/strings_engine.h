@@ -516,7 +516,6 @@ struct StringsEngine {
   // tempo from the gates: vibrato and tremolo lock to it
   uint32_t sinceGate;             // samples since the last gate start
   uint32_t clockPeriod;           // samples per beat (0 = no clock)
-  uint32_t extPulse, extEdgeT;    // v1.63: external clock on ARTIC CV (samples per pulse, 0 = none; last edge)
   // rhythm analysis: the last gate starts (time, velocity) -> pulse, pattern, beat
   uint32_t now;                   // sample counter
   uint32_t onT[STR_ONSETS];       // gate start times (ring)
@@ -527,6 +526,7 @@ struct StringsEngine {
   uint16_t onSeen;
   uint32_t pulse;                 // smallest grid in the rhythm (samples)
   uint8_t  patLen;                // pattern length in notes (0 = none found)
+  uint8_t  patLast;               // v1.63: the last pattern length found (kept while it is lost)
   uint8_t  patPulses;             // pattern length in pulses (one bar of the ostinato)
   uint32_t beatCand;              // a new beat waits for a second opinion
   uint32_t onG[STR_ONSETS];       // v1.34: gate length per onset (samples)
@@ -779,7 +779,7 @@ static inline void stringsInit(StringsEngine &s) {
   s.air = STR_AIR_DEFAULT;
   s.velocity = 1.0f;
   s.noteDur = 0.6f;                 // free playing: a normal bow
-  s.sinceGate = (uint32_t)(5.0f * STR_SR); s.clockPeriod = 0; s.extPulse = 0; s.extEdgeT = 0;   // the first gate counts too
+  s.sinceGate = (uint32_t)(5.0f * STR_SR); s.clockPeriod = 0;   // the first gate counts too
   s.now = 0; s.onW = 0; s.onN = 0; s.onCount = 0; s.onSeen = 0;
   s.fmP.lp = s.fmB.lp = 0.0f; s.fmP.g = s.fmB.g = 0.0f; s.fmP.hys = 0.15f; s.fmB.hys = 0.04f;   // v1.56: well above the ADC noise (0.02 V was ~4 counts: noise switched pitch FM on -> grain)
   s.fmP.n = s.fmB.n = s.fmP.cross = s.fmB.cross = s.fmP.quiet = s.fmB.quiet = 0;
@@ -788,7 +788,7 @@ static inline void stringsInit(StringsEngine &s) {
   s.rawOn = 0; s.trigHold = 0; s.rawPrev = false; s.trigGap = false;
   s.noteAhead = 0.6f; s.articLocked = false; s.halfCorr = 0.0f; s.arcMul = s.attackChr = s.beatW = 1.0f; s.backbeat = false; s.laid = s.scoop = s.fall = 0.0f; s.beatAnchor = 0; s.barPulses = 0;
   for (int i = 0; i < STR_ONSETS; i++) s.onG[i] = 0;
-  s.pulse = 0; s.patLen = 0; s.patPulses = 0; s.beatCand = 0;
+  s.pulse = 0; s.patLen = 0; s.patLast = 0; s.patPulses = 0; s.beatCand = 0;
   strHumanizeInit(s); s.vibHz = 0; s.tremHz = 6.5f;
   s.instrument = MDL_SOLO_VIOLIN; s.layout = LAY_UNISON; s.maxVoices = STR_VOICES; s.realNow = STR_VOICES;
   s.model = STR_MODELS[0]; s.articEff = ART_LEGATO;
@@ -853,7 +853,21 @@ static inline void stringsTempo(StringsEngine &s) {
       const float r = floorf(m + 0.5f);
       if (r < 1.0f || r > 12.0f || fabsf(m - r) > 0.1f) off++;
     }
-    if (off == 2) { n = 3; s.onN = 3; s.beatAnchor = s.onT[(s.onW + STR_ONSETS - 3) % STR_ONSETS]; }
+    // v1.63: inside a known pattern, also compare each new interval with the
+    // one at the same place one pattern earlier. A tempo change can keep
+    // some intervals on the old grid (3+3+2 slowed by 3/4 -> 4+4+2.67 old
+    // pulses): the grid test alone never fired and the old tempo stuck.
+    if (s.patLen) s.patLast = s.patLen;
+    if (off < 2 && s.patLast && n > (int)s.patLast + 3) {
+      off = 0;
+      for (int b = 1; b <= 2; b++) {
+        const int i1 = (s.onW + STR_ONSETS - b) % STR_ONSETS, i0 = (i1 + STR_ONSETS - 1) % STR_ONSETS;
+        const int j1 = (i1 + STR_ONSETS - s.patLast) % STR_ONSETS, j0 = (j1 + STR_ONSETS - 1) % STR_ONSETS;
+        const float a1 = (float)(s.onT[i1] - s.onT[i0]), a0 = (float)(s.onT[j1] - s.onT[j0]);
+        if (a0 > 0.0f && fabsf(a1 / a0 - 1.0f) > 0.12f) off++;
+      }
+    }
+    if (off == 2) { n = 3; s.onN = 3; s.patLast = 0; s.beatAnchor = s.onT[(s.onW + STR_ONSETS - 3) % STR_ONSETS]; }
   }
   int ni = n - 1;
   uint32_t ioi[STR_ONSETS - 1];
@@ -1022,22 +1036,6 @@ static inline uint8_t strArticResolve(const StringsEngine &s) {
 
 static inline void stringsControl(StringsEngine &s) {
   stringsTempo(s);
-  // v1.63: an external clock sets the grid and the beat: the pulse is the
-  // clock, the beat the power-of-two multiple of it nearest 128 BPM (so a
-  // 16th, 8th or quarter-note clock all land on the same beat), 4 beats a
-  // bar counted from the clock edges. The gates still shape the notes.
-  if (s.extPulse) {
-    const float P = (float)s.extPulse;
-    int b = 1; float d = 1e9f;
-    for (int k = 1; k <= 8; k <<= 1) {
-      const float e = fabsf(logf(k * P / (STR_BEAT_TARGET * STR_SR)));
-      if (e < d) { d = e; b = k; }
-    }
-    s.pulse = s.extPulse;
-    s.clockPeriod = s.extPulse * (uint32_t)b;
-    s.barPulses = (uint8_t)(4 * b);
-    s.beatAnchor = s.extEdgeT;
-  }
   // v1.61: a note expected short (a stroke that stops by itself) whose gate
   // stays high well past that: the player hears it is a long note after all
   // and keeps bowing -- before, the stroke ended and the rest of the note was
@@ -1711,7 +1709,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     const uint8_t last = (uint8_t)((s.onW + STR_ONSETS - 1) % STR_ONSETS);
     if (s.velocity > s.onV[last]) s.onV[last] = s.velocity;
   }
-  if (s.sinceGate > (uint32_t)(4.0f * STR_SR) && !s.extPulse) { s.clockPeriod = 0; s.pulse = 0; s.patLen = 0; }   // clock stopped
+  if (s.sinceGate > (uint32_t)(4.0f * STR_SR)) { s.clockPeriod = 0; s.pulse = 0; s.patLen = 0; }   // clock stopped
 
   if (gate != s.gatePrev) {
     // v1.34 ensemble: player 1 (the concertmaster) leads, the others follow

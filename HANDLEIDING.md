@@ -35,7 +35,7 @@ Een CV telt op bij de knopstand. Uitzondering: SPREAD. Daar tellen knop en CV in
 | **GATE** | SAMPLE TRIGGER IN | Streek, pluk of slag. De gatelengte bepaalt de articulatie. Een puls korter dan 8 ms is een aanslag zonder lengte. | gate |
 | **1V/OCT** | CV IN SAMPLE TUNE | Toonhoogte, met quantizer (§5). Vanaf ~40 Hz wordt het pitch-FM. | 1 V/oct |
 | **ZONE** | CV IN 16x A&B | Speelzone | 1 V = 10 % |
-| **ARTIC** | CV IN TUNE SQUARES | Articulatie. Gepatcht geldt precies de gekozen stand. **Of clock:** regelmatige pulsen (boven 2,5 V, na 4 pulsen herkend) maken dit de clock-ingang voor tempo en maat; 16e, 8e of kwarten werken alle drie. Een analoge clock die wat afwijkt wordt per puls gevolgd. Stopt de clock (3 pulsen niets), dan is het weer articulatie-CV. | 1 V = 1 stap |
+| **ARTIC** | CV IN TUNE SQUARES | Articulatie. Gepatcht geldt precies de gekozen stand. | 1 V = 1 stap |
 | **SPREAD** | CV IN SPREAD SQUARES | Layout (bij een ensemble) of expressie (bij een solist) | opgeteld met de knop |
 | *NOISE CV, NOISE TRIG* | – | Analoge ruissectie, alleen hardware: de firmware leest ze niet | – |
 
