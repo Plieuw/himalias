@@ -326,6 +326,7 @@ struct StrVoice {
   float slFrom, slTo, slLog, slPos;   // slLog: 1 = an audible move
   float slideAmt;                 // 0..1 while the finger travels (vibrato rests, bow lighter)
   float slDip;                    // how much lighter the bow gets on this move
+  float dcLp, dcLp2, dcK;         // v1.65: the string's slow sideways push (below its own pitch), removed
   float pe, peT;                  // phrase bow energy (smoothed, target)
   float vibIntent;                // vibrato intention for this note
   float vibGrow;                  // vibrato grows while the note lasts (0 -> 1)
@@ -535,6 +536,7 @@ struct StringsEngine {
   float vibHz, tremHz;            // current vibrato rate, tremolo cycle rate
   float dcx, dcy, level;
   float hpA[STR_FAMILIES];        // v1.59: radiation highpass per family (no attack plop)
+  float bodyX1[STR_FAMILIES + 1]; // v1.65: previous body input per family ([STR_FAMILIES] = the soloist)
   float hpS[STR_FAMILIES + 1][4]; // its states (x1, y1, x2, y2); [STR_FAMILIES] = the soloist
   uint8_t famUsed;                // bodies with players
   uint32_t rng;
@@ -749,7 +751,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.turn = 0; v.slip = 0.0f; v.tBp1 = v.tBp2 = 0.0f;
     v.lenNext = v.len; v.ringNext = 0.99f; v.openNext = v.openLen = v.slideOpen = 0.0f; v.slideSemis = 0.0f;
     v.attackK = 1.0f / (0.075f * STR_SR);
-    v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
+    v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.dcLp = v.dcLp2 = 0.0f; v.dcK = 0.002f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
     for (int k = 0; k < STR_HIST; k++) v.hist[k] = 0.0f;
     v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f;
     v.outCur = v.outPrev = v.o2 = v.o3 = v.outHold = v.eqPrev = 0.0f; v.bend = v.bendRate = 0.0f; v.seatDel = 0;
@@ -821,7 +823,7 @@ static inline void stringsInit(StringsEngine &s) {
   // one-sided push at the attack (a bump of ~20 ms) came out as a plop.
   // 12 dB/oct at half the family's lowest open string (-1.9 dB on that note)
   for (int f = 0; f < STR_FAMILIES; f++) s.hpA[f] = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / STR_SR);
-  for (int f = 0; f <= STR_FAMILIES; f++) for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f;
+  for (int f = 0; f <= STR_FAMILIES; f++) { for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f; s.bodyX1[f] = 0.0f; }
 }
 
 // phase delay (samples) of y += (x - y) * k at frequency f
@@ -1211,6 +1213,7 @@ static inline void stringsControl(StringsEngine &s) {
                         * (0.86f + 0.24f * adaptiveDrive) * (0.96f + 0.08f * adaptiveNoteRate)
                         * (1.0f + 0.04f * oct) * (1.0f + 0.15f * endUp * endUp * (3.0f - 2.0f * endUp));
     v.vibK = 6.2831853f * vibRate / STR_SR;
+    v.dcK = strClamp(2.0944f / strClamp(v.len, 8.0f, 4000.0f), 0.0003f, 0.05f);   // v1.65: 2 pi (f0/3) / SR
     // Tremolo bow strokes adapt to bow speed, pressure, dynamics and note spacing.
     // No beat subdivision or BPM locking: the hand's motion drives the rate.
     // v1.61: an unmeasured tremolo is played as fast as it goes and is
@@ -2085,7 +2088,16 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     const float trHp = v.tranHp - v.tBp1;
     // louder notes sound brighter: tilt the radiated sound with the velocity
     const float tilt = v.tiltC;                             // fast bow a bit brighter
-    const float radiated = bridgeOut + (bridgeOut - v.prevB) * tilt + trHp * 0.018f;
+    // v1.65: the bow drags the string sideways at the attack: a one-sided
+    // push slower than the note itself. The bridge passes it, a body does not
+    // radiate it -- it was the low 'plop' on every gate (cello / bass worst).
+    // Taken out per player, 12 dB/oct below a third of its own pitch
+    // (the fundamental -0.9 dB)
+    const float dk = h == 2 ? 2.0f * v.dcK : v.dcK;
+    v.dcLp += (bridgeOut - v.dcLp) * dk;
+    const float b1 = bridgeOut - v.dcLp;
+    v.dcLp2 += (b1 - v.dcLp2) * dk;
+    const float radiated = (b1 - v.dcLp2) + (bridgeOut - v.prevB) * tilt + trHp * 0.018f;
     v.prevB = bridgeOut;
     // dynamics: the string alone follows the bow speed unevenly from note to
     // note; a player also uses force and contact point, so the note level
