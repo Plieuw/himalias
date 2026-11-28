@@ -162,7 +162,7 @@ static const StrArticDef STR_ARTIC[ART_COUNT] = {
   { MODE_BOW,    0.08f, 0.35f,0.9f, 0.0010f, 0.0f, 0.9990f,  0.0f, 0.0f,  0.0007f, 1.00f, 12, false, true },  // flageolet (harmonics)
   { MODE_BOW,    0.28f, 0.5f, 0.8f, 0.0008f, 0.0f, 0.9990f,  0.0f, 0.0f,  0.00045f,0.60f, 0, false, true  },  // sul tasto / flautando
   { MODE_BOW,    0.035f,1.1f, 1.0f, 0.0015f, 0.0f, 0.9990f,  0.0f, 0.0f,  0.00045f,0.60f, 0, false, true  },  // sul ponticello
-  { MODE_STRIKE, 0.11f, 1.0f, 1.0f, 0.0f,    0.0f, 0.9990f,  0.0f, 0.0f,  0.0030f, 0.12f, 0, false, false },  // col legno battuto
+  { MODE_STRIKE, 0.11f, 1.0f, 1.0f, 0.0f,    0.0f, 0.9990f,  0.0f, 0.0f,  0.0030f, 0.30f, 0, false, false },  // col legno battuto (v1.66: the struck string rings a little: 0.12 -> 0.30 s)
 };
 
 // ------------------------------------------------------------------ models
@@ -1296,17 +1296,28 @@ static inline void stringsControl(StringsEngine &s) {
     v.hz = hz;
     // loop length minus the delay of the bridge filter and the junction
     float len = STR_SR / hz - strLpDelay(s.bridgeK, hz) - s.lenComp;
-    // ring-out after the bow / pluck: the same time for every note
-    v.ringNext = powf(0.001f, 1.0f / (A.ring * M.ring * (s.mute ? 0.6f : 1.0f) * hz));
     v.lenNext = strClamp(len, 8.0f, (float)(STR_NECK_LEN - 8));
+    float ringMul = 1.0f;
     {                                                        // the open string below this note
       static const float OPEN[STR_FAMILIES][4] = {
         { 196.0f, 293.66f, 440.0f, 659.26f }, { 130.81f, 196.0f, 293.66f, 440.0f },
         { 65.41f, 98.0f, 146.83f, 220.0f },   { 41.2f, 55.0f, 73.42f, 98.0f } };
-      float oh = 0.0f;
-      for (int k = 0; k < 4; k++) if (OPEN[fam][k] * (solo ? 1.0f : v.detune) <= hz * 0.97f) oh = OPEN[fam][k] * (solo ? 1.0f : v.detune);
+      float oh = 0.0f; bool open = false;
+      for (int k = 0; k < 4; k++) {
+        const float o = OPEN[fam][k] * (solo ? 1.0f : v.detune);
+        if (o <= hz * 0.97f) oh = o;
+        if (fabsf(hz / o - 1.0f) < 0.006f) open = true;         // within ~10 cents: the open string itself
+      }
       v.openNext = oh > 0.0f ? strClamp(STR_SR / oh - strLpDelay(s.bridgeK, oh) - s.lenComp, 8.0f, (float)(STR_NECK_LEN - 8)) : 0.0f;
+      // v1.66 decay (research: a stopped note loses energy into the
+      // fingertip, open strings ring on much longer; shorter, higher-up
+      // string lengths decay faster): open x2.2; a stopped note rings
+      // shorter the further up the string it is (down to half an octave+ up)
+      if (open) ringMul = 2.2f;
+      else if (oh > 0.0f) ringMul = strClamp(0.45f + 0.55f * oh / hz, 0.5f, 1.0f);
     }
+    // ring-out after the bow / pluck
+    v.ringNext = powf(0.001f, 1.0f / (A.ring * M.ring * ringMul * (s.mute ? 0.6f : 1.0f) * hz));
     // while a note is released it keeps its pitch (a sequencer may already
     // be on the next note); the next gate takes the new one
     if (v.gate && v.env > 0.05f && !v.fingerOff) {
