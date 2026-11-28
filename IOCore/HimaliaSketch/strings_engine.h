@@ -1021,6 +1021,15 @@ static inline uint8_t strArticResolve(const StringsEngine &s) {
 
 static inline void stringsControl(StringsEngine &s) {
   stringsTempo(s);
+  // v1.61: a note expected short (a stroke that stops by itself) whose gate
+  // stays high well past that: the player hears it is a long note after all
+  // and keeps bowing -- before, the stroke ended and the rest of the note was
+  // silent until the rhythm analysis caught up at the next note
+  if (s.gatePrev && s.onN && s.brain.lenClass >= 2 && s.brain.lenClass <= 3) {
+    const uint32_t held = s.now - s.onT[(s.onW + STR_ONSETS - 1) % STR_ONSETS];
+    const float expect = fmaxf(1.6f * s.brain.predGate, 0.15f);
+    if ((float)held > expect * STR_SR) { s.brain.lenClass = 1; s.articEff = strArticResolve(s); }
+  }
   {
     const uint8_t want = s.instrument < MDL_COUNT ? s.instrument : 0;
     bool quiet = true;

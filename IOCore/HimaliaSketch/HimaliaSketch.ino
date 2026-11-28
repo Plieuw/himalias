@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.61.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.62.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -996,8 +996,8 @@ void loop() {
   }
   if(ins != strings.instrument){
     __disable_irq();
-    strings.instrument = ins;
-    stringsClear(strings);
+    strings.instrument = ins;   // v1.62: the engine fades over (~5 ms out, ~10 ms in); no hard clear any more
+                                // (it cut the sound and the next notes started ~10 dB too soft)
     __enable_irq();
   }
 
