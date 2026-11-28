@@ -583,8 +583,14 @@ static const float STR_SYM_GAIN[STR_FAMILIES]  = { 1.0f, 1.1f, 1.3f, 1.4f };
 // top end per family: the bodies radiate little above these (Hz)
 static const float STR_FAMILY_TOP[STR_FAMILIES] = { 5500.0f, 4500.0f, 3500.0f, 2000.0f };
 // vibrato per family: rate (Hz) and depth (relative pitch, 0.010 ~ +-17 cents)
-static const float STR_VIB_RATE[STR_FAMILIES]  = { 5.6f, 5.4f, 5.0f, 4.6f };
-static const float STR_VIB_DEPTH[STR_FAMILIES] = { 0.010f, 0.011f, 0.012f, 0.010f };
+// v1.61, checked against measurements: string vibrato 5.5-8 Hz, typically
+// 6-7 Hz (violin soloists: mean 6.63 Hz, width 63 cents: Geringer et al.);
+// string extent 20-35 cents (Seashore); lower instruments a little slower.
+// Measured in the engine, v1.60: classical violin 5.4 Hz / 25 cents, cello
+// 4.6-4.9 Hz -- too slow and on the narrow side. Now ~6.3 / ~33 cents
+// (romantic ~5.7 Hz / ~65 cents), cello ~5.6 Hz.
+static const float STR_VIB_RATE[STR_FAMILIES]  = { 6.6f, 6.3f, 6.0f, 5.6f };
+static const float STR_VIB_DEPTH[STR_FAMILIES] = { 0.013f, 0.0135f, 0.0125f, 0.011f };
 
 // ------------------------------------------------------------------ layouts
 // semitones per voice. Sections use one family; full strings uses
@@ -1169,14 +1175,27 @@ static inline void stringsControl(StringsEngine &s) {
     }
     nActive++;
     // Vibrato rate follows expression and phrase length, with small player-to-player variation.
+    // v1.61: higher on the string = faster and wider (cello / bass studies:
+    // width and rate grow with the register); string players speed the
+    // vibrato up ~15 % towards the end of a note (Prame)
+    const float oct = strClamp(log2f(STR_SR / (strClamp(v.len, 8.0f, 4000.0f) * STR_FAMILY_LOW[fam])), 0.0f, 3.0f);
+    const float prog = (float)v.strokeN / (strClamp(s.noteAhead, 0.1f, 4.0f) * STR_SR);
+    // towards the expected end; a note held longer than expected settles back
+    float endUp = prog < 0.6f ? 0.0f : (prog < 1.0f ? (prog - 0.6f) * 2.5f : 1.0f - (prog - 1.0f) * 2.0f);
+    endUp = strClamp(endUp, 0.0f, 1.0f);
     const float vibRate = STR_VIB_RATE[fam] * M.vibRate * v.vibRateMul
-                        * (0.86f + 0.24f * adaptiveDrive) * (0.96f + 0.08f * adaptiveNoteRate);
+                        * (0.86f + 0.24f * adaptiveDrive) * (0.96f + 0.08f * adaptiveNoteRate)
+                        * (1.0f + 0.04f * oct) * (1.0f + 0.15f * endUp * endUp * (3.0f - 2.0f * endUp));
     v.vibK = 6.2831853f * vibRate / STR_SR;
     // Tremolo bow strokes adapt to bow speed, pressure, dynamics and note spacing.
     // No beat subdivision or BPM locking: the hand's motion drives the rate.
-    const float tremRate = (4.5f + 3.5f * adaptiveDrive) * adaptiveNoteRate * v.vibRateMul;
+    // v1.61: an unmeasured tremolo is played as fast as it goes and is
+    // written as 32nd notes (8-16 strokes/s at usual tempi). v1.60 dropped to
+    // 8.5 strokes/s on long notes; now ~11 ... 17 strokes/s, the note length
+    // only nudges it
+    const float tremRate = (5.0f + 3.0f * adaptiveDrive) * (0.9f + 0.39f * (adaptiveNoteRate - 0.707f)) * v.vibRateMul;
     v.tremInc = tremRate / STR_SR;
-    v.vibDepth = STR_VIB_DEPTH[fam] * v.vibDepthMul * M.vibDepth * (0.4f + 0.6f * s.expr);
+    v.vibDepth = STR_VIB_DEPTH[fam] * v.vibDepthMul * M.vibDepth * (0.4f + 0.6f * s.expr) * (1.0f + 0.08f * oct);
     // finger travel (was per sample): interval, phrase length and playing
     // energy shape the glide; the cello's finger has more weight
     {
@@ -1894,7 +1913,10 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
       v.fingerLen = v.len;
       // vibrato: starts after a straight tone, then warms up; every cycle a
       // slightly different rate and width (a human hand)
-      if (v.vibDelay) v.vibDelay = v.vibDelay > (uint32_t)nS ? v.vibDelay - nS : 0;
+      if (v.vibDelay) {
+        v.vibDelay = v.vibDelay > (uint32_t)nS ? v.vibDelay - nS : 0;
+        if (!v.vibDelay) { v.vs = 0.0f; v.vc = -1.0f; }    // v1.61: the vibrato starts with a rise in pitch (Horii)
+      }
       else v.vibWarm += (1.0f - v.vibWarm) * (0.00004f * n4);
       if (v.vs >= 0.0f && v.vibPrevS < 0.0f) {
         v.jitRT = 1.0f + 0.04f * strRand(s);
@@ -1909,7 +1931,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
       const float vibTarget = (s.vibrato && (v.gate || (v.env > 0.05f && !v.fingerOff)) && A.mode == MODE_BOW && !v.vibDelay)
                             ? v.vibC * v.jitD * (0.4f + 0.6f * v.vibWarm) * (0.5f + 0.5f * v.vibGrow) : 0.0f;
       v.vibAmt += (vibTarget - v.vibAmt) * (0.00007f * n4);
-      const float vibShape = v.vs + 0.12f * (2.0f * v.vs * v.vc) + 0.3f;
+      const float vibShape = v.vs + 0.12f * (2.0f * v.vs * v.vc) + 0.15f;   // v1.61: centre ~2-5 cents flat (as measured), was ~2x that
       const float vibRel = v.vibAmt * 100.0f;
       v.rollB = vibRel * (v.vc < 0 ? -v.vc : v.vc);
       // the string length at the end of this block: ramp towards it

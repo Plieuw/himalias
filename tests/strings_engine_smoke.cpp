@@ -261,7 +261,8 @@ int main() {
     }
     const float adaptiveDrive = 0.45f * s.speed + 0.35f * s.pressure
                               + 0.20f * (s.velocity / 1.25f);
-    const float expectedInc = (4.5f + 3.5f * adaptiveDrive) * s.v[0].vibRateMul / STR_SR;
+    const float noteRate = std::sqrt(strClamp(0.6f / strClamp(s.noteDur, 0.08f, 2.5f), 0.5f, 1.5f));
+    const float expectedInc = (5.0f + 3.0f * adaptiveDrive) * (0.9f + 0.39f * (noteRate - 0.707f)) * s.v[0].vibRateMul / STR_SR;   // v1.61
     if (std::fabs(s.v[0].tremInc - expectedInc) > 1e-8f) {
       std::printf("FAIL tremolo increment does not match adaptive playing energy\\n"); ++fails;
     }
