@@ -268,6 +268,8 @@ struct StrVoice {
   bool  dbl;                           // this player is a doubler now
   uint8_t dblSrc;                      // ... of this real player
   int8_t semisNow;                     // the layout pitch it plays (semitones)
+  uint8_t revoice;                     // v1.68: control ticks left of a divisi part change (a finger change, no slide)
+  float glHum;                         // v1.68: this player's own shift speed (0.85 ... 1.15)
   float dDel, dDelT, dMod, dblG, hum;  // delay (samples), its target, drift, fade, level
   // v1.47 block processing (every STR_BLK samples) and the per-sample ramps
   uint8_t blk; bool bowingB, restingB;
@@ -760,6 +762,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.attackK = 1.0f / (0.075f * STR_SR);
     v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.dcLp = v.dcLp2 = 0.0f; v.dcK = 0.002f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
     for (int k = 0; k < STR_HIST; k++) v.hist[k] = 0.0f;
+    v.revoice = 0; v.glHum = 0.85f + 0.3f * (0.5f + 0.5f * strRand(s));
     v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f;
     v.outCur = v.outPrev = v.o2 = v.o3 = v.outHold = v.eqPrev = 0.0f; v.bend = v.bendRate = 0.0f; v.seatDel = 0;
     v.blk = 0; v.bowingB = v.restingB = false; v.Lcur = v.len; v.dL = 0.0f; v.bvCur = v.dBv = 0.0f; v.slB = 1.0f; v.betaB = 0.1f; v.rollB = 0.0f; v.liftB = 1.0f;
@@ -1032,6 +1035,29 @@ static const uint8_t STR_ART_BY_LEN[5][5] = {
   { ART_DETACHE,  ART_STACCATO, ART_STACCATO, ART_SPICCATO,        ART_MARTELE  },   // staccato
   { ART_STACCATO, ART_SPICCATO, ART_SPICCATO, ART_SPICCATO,        ART_SPICCATO },   // spiccato
 };
+// v1.68: SPREAD offers per section only the layouts that fit it (the knob
+// spreads them over its whole travel):
+//  violins: unison, octaves, 3rds/6ths (major, minor), divisi major / minor
+//  violas, celli: unison, octaves, open fifths, divisi major / minor
+//  low strings (celli + basses): unison, octaves, fifths, major, minor
+//  full strings: unison, octaves, major, minor, divisi major / minor, cluster
+static const uint8_t STR_LAY_LIST[5][8] = {
+  { LAY_UNISON, LAY_OCTAVES, LAY_MAJOR, LAY_MINOR, LAY_DIVISI_MAJOR, LAY_DIVISI_MINOR, 0, 0 },
+  { LAY_UNISON, LAY_OCTAVES, LAY_FIFTHS, LAY_DIVISI_MAJOR, LAY_DIVISI_MINOR, 0, 0, 0 },
+  { LAY_UNISON, LAY_OCTAVES, LAY_FIFTHS, LAY_MAJOR, LAY_MINOR, 0, 0, 0 },
+  { LAY_UNISON, LAY_OCTAVES, LAY_MAJOR, LAY_MINOR, LAY_DIVISI_MAJOR, LAY_DIVISI_MINOR, LAY_CLUSTER, 0 },
+  { LAY_UNISON, LAY_OCTAVES, LAY_FIFTHS, LAY_MAJOR, LAY_MINOR, LAY_DIVISI_MAJOR, LAY_DIVISI_MINOR, LAY_CLUSTER },
+};
+static const uint8_t STR_LAY_N[5] = { 6, 5, 5, 7, 8 };
+static inline uint8_t strLayList(uint8_t model) {         // which list a model uses
+  const uint8_t ins = STR_MODELS[model < MDL_COUNT ? model : 0].ins;
+  if (ins == INS_VIOLIN_SECTION) return 0;
+  if (ins == INS_VIOLA_SECTION || ins == INS_CELLO_SECTION) return 1;
+  if (ins == INS_LOW_STRINGS) return 2;
+  if (ins == INS_FULL_STRINGS) return 3;
+  return 4;
+}
+
 static inline uint8_t strArticResolve(const StringsEngine &s) {
   const StrModelDef &M = s.model;
   if (s.pizz) return ART_PIZZICATO;
@@ -1192,6 +1218,11 @@ static inline void stringsControl(StringsEngine &s) {
     if (divisi && !solo && jj > 0) semis += pool[s.divisiTone[jj] & 7];
     semis += A.semis;
     v.family = fam;
+    // v1.68: a new divisi part (the phrase opens / closes the chord, a new
+    // pool tone) is a finger change for that player, not a slide: before,
+    // every re-voicing glided and the section smeared
+    if (v.semisNow != (int8_t)semis && v.gate) v.revoice = 8;
+    else if (v.revoice) v.revoice--;
     v.semisNow = (int8_t)semis;
     {
       // the player's level variation (humanize) also for a doubler
@@ -1253,13 +1284,20 @@ static inline void stringsControl(StringsEngine &s) {
       // tempo leaves less time (slides get steeper as tempo rises)
       float t1090;
       const float iv = v.slideSemis;
-      if (AA.legato && AA.glide > 0.0f) {
-        const float weight = (fam == FAM_CELLO) ? 1.15f : (fam == FAM_BASS ? 1.25f : 1.0f);
+      if (v.revoice) {
+        t1090 = 0.012f; v.slDip = 0.0f;                           // v1.68: divisi part change = finger change
+      } else if (AA.legato && AA.glide > 0.0f) {
+        // v1.68 per section: the further the hand travels the longer the
+        // shift (violin 1, viola 1.08, cello 1.2, bass 1.35); a section
+        // hides its shifts more than a soloist (x0.75) and no two players
+        // shift alike (own speed +-15 %)
+        static const float FAM_W[STR_FAMILIES] = { 1.0f, 1.08f, 1.2f, 1.35f };
+        const float weight = FAM_W[fam < STR_FAMILIES ? fam : 0] * (solo ? 1.0f : 0.75f * v.glHum);
         if (art == ART_PORTAMENTO) t1090 = (0.12f + 0.008f * iv) * weight;
         else if (iv <= 4.0f)       t1090 = 0.012f;
         else                       t1090 = (0.045f + 0.004f * iv) * weight;
         if (art == ART_PORTAMENTO || iv > 4.0f) t1090 *= s.glideMul;
-        v.slDip = (art == ART_PORTAMENTO || iv > 4.0f) ? 0.11f : 0.0f;   // ~1 dB lighter on an audible shift
+        v.slDip = (art == ART_PORTAMENTO || iv > 4.0f) ? (solo ? 0.11f : 0.07f) : 0.0f;   // lighter bow on an audible shift
       } else {
         t1090 = 2.2f / (strClamp(AA.glide, 0.00005f, 0.05f) * STR_SR); // the stroke's own pitch settling
         v.slDip = 0.0f;

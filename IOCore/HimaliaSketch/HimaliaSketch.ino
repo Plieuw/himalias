@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.67.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.68.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -987,7 +987,12 @@ void loop() {
   const uint8_t ins = (uint8_t)selectHyst(ins_adc, 300, 3750, INS_COUNT - 1, ins_state);
   uint16_t lay_adc = adc51.val1[3];
   static uint16_t lay_state = 0;
-  strings.layout = (uint8_t)selectHyst(lay_adc, 250, 3700, LAY_COUNT - 1, lay_state);
+  {                                                    // v1.68: only the layouts that fit this section
+    const uint8_t li = strLayList(ins), nl = STR_LAY_N[li];
+    uint16_t st = selectHyst(lay_adc, 250, 3700, nl - 1, lay_state);
+    if(st >= nl){ st = nl - 1; lay_state = st; }
+    strings.layout = STR_LAY_LIST[li][st];
+  }
   {                                                    // continuous: expression depth / widths
     static float ks = 0.5f;
     const float k = (float)((int32_t)lay_adc - 250) * (1.0f / (3700.0f - 250.0f));

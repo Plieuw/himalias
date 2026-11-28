@@ -50,7 +50,7 @@ Bovenaan zit **de strijkstok**, in het midden **de toon** en onderaan **de keuze
 | **ZONE** | SAMPLE SELECT | Links bij de toets (zacht, donker), in het midden normaal, rechts bij de kam (luid, helder). |
 | **MODEL** | RATCHET | Stijl + instrument, 24 standen (§3). |
 | **MUTE** | A/B (sample) | Con sordino (demper). |
-| **SPREAD** | SPREAD SQUARES TUNE | Bij een ensemble de layout: unisono, octaven, kwinten, groot, klein, divisi groot, divisi klein, cluster. Bij een solist de expressie: links neutraal, rechts zeer expressief. |
+| **SPREAD** | SPREAD SQUARES TUNE | Bij een ensemble de layout, per sectie alleen wat past: **violen** unisono, octaven, groot, klein, divisi groot, divisi klein · **altviolen / cello's** unisono, octaven, kwinten, divisi groot, divisi klein · **lage strijkers** unisono, octaven, kwinten, groot, klein · **tutti** unisono, octaven, groot, klein, divisi groot, divisi klein, cluster. Bij een solist de expressie: links neutraal, rechts zeer expressief. |
 | **ARTIC** | SQUARES MAIN TUNE | AUTO, portamento, legato, détaché, martelé, staccato, spiccato, pizzicato, flageolet, sul tasto, sul ponticello, col legno. |
 
 ### Rechter kolom: uitgangen en knoppen (van boven naar onder)
