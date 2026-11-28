@@ -319,6 +319,13 @@ struct StrVoice {
   float attackK;                  // smooth, instrument-aware bow attack coefficient
   float relRamp;                  // release: the bow starts to slow down gently (0 -> 1)
   float glideK;                   // finger travel speed (computed at control rate)
+  // v1.60 finger travel as an S-curve (measured portamenti fit a logistic
+  // curve: slow start, fastest in the middle, a clean landing), not an
+  // exponential with a long sour tail
+  float glideT;                   // duration of a move (samples)
+  float slFrom, slTo, slLog, slPos;   // slLog: 1 = an audible move
+  float slideAmt;                 // 0..1 while the finger travels (vibrato rests, bow lighter)
+  float slDip;                    // how much lighter the bow gets on this move
   float pe, peT;                  // phrase bow energy (smoothed, target)
   float vibIntent;                // vibrato intention for this note
   float vibGrow;                  // vibrato grows while the note lasts (0 -> 1)
@@ -329,6 +336,7 @@ struct StrVoice {
   float relK;                     // smooth release speed of the bow
   uint32_t relN;                  // samples since the release
   bool relStop;                   // bow stops on the string (damped) instead of lifting
+  float relHum;                   // v1.60: this release's own small deviation (-1 ... 1)
   bool fingerOff;
   float tBp1, tBp2;               // band-pass state for the radiated scratch
   uint32_t nrng;                  // own noise generator (bow / rosin noise)
@@ -734,12 +742,12 @@ static inline void stringsInit(StringsEngine &s) {
     v.turn = 0; v.slip = 0.0f; v.tBp1 = v.tBp2 = 0.0f;
     v.lenNext = v.len; v.ringNext = 0.99f; v.openNext = v.openLen = v.slideOpen = 0.0f; v.slideSemis = 0.0f;
     v.attackK = 1.0f / (0.075f * STR_SR);
-    v.relRamp = 1.0f; v.glideK = 0.0005f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
+    v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
     for (int k = 0; k < STR_HIST; k++) v.hist[k] = 0.0f;
     v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f;
     v.outCur = v.outPrev = v.o2 = v.o3 = v.outHold = v.eqPrev = 0.0f; v.bend = v.bendRate = 0.0f; v.seatDel = 0;
     v.blk = 0; v.bowingB = v.restingB = false; v.Lcur = v.len; v.dL = 0.0f; v.bvCur = v.dBv = 0.0f; v.slB = 1.0f; v.betaB = 0.1f; v.rollB = 0.0f; v.liftB = 1.0f;
-    v.relK = 1.0f / (0.18f * STR_SR); v.relN = 0; v.relStop = false; v.fingerOff = false;
+    v.relK = 1.0f / (0.18f * STR_SR); v.relN = 0; v.relStop = false; v.fingerOff = false; v.relHum = 0.0f;
     v.nrng = 0x9E3779B9u * (uint32_t)(i + 1);
     v.ringLoss = 0.99f;
     v.hz = 220.0f;
@@ -971,6 +979,7 @@ static inline void strFingerMove(StringsEngine &s, StrVoice &v, float newLen, fl
     v.openLen = v.slideOpen > 0.0f ? v.slideOpen : newOpen;  // the finger stays on it
   } else {
     v.len = v.lenTarget = v.fingerLen = newLen;              // string crossing: no slide
+    v.slFrom = v.slTo = newLen; v.slPos = 1e9f;
     v.openLen = v.slideOpen = newOpen;
     v.tran += 0.004f * (0.5f + 0.5f * strClamp(v.vel, 0.0f, 1.0f)) * (0.9f + 0.1f * strRand(s));
   }
@@ -1178,18 +1187,28 @@ static inline void stringsControl(StringsEngine &s) {
       //  - legato: inside the hand (up to a major third) the finger just
       //    drops, ~10 ms; a shift to another position is a short, light
       //    slide (~35-80 ms, the romantic player lets it be heard more)
-      float gk = AA.glide;
+      // v1.60 (checked against recordings / literature): times are the
+      // audible 10-90 % part of the S-curve. Portamento ~0.12-0.22 s
+      // (erhu / violin fits: tens to a few hundred ms), a shift ~50-95 ms,
+      // a finger drop ~12 ms; the cello / bass hand travels further; the
+      // romantic / film character lets shifts be heard (glideMul); a fast
+      // tempo leaves less time (slides get steeper as tempo rises)
+      float t1090;
+      const float iv = v.slideSemis;
       if (AA.legato && AA.glide > 0.0f) {
-        const float iv = v.slideSemis;
         const float weight = (fam == FAM_CELLO) ? 1.15f : (fam == FAM_BASS ? 1.25f : 1.0f);
-        float tau;
-        if (art == ART_PORTAMENTO) tau = (0.10f + 0.012f * iv) * weight;                 // 0.1 ... 0.25 s
-        else if (iv <= 4.0f)       tau = 0.010f;                                          // finger drop
-        else                       tau = (0.030f + 0.004f * iv) * weight;                 // a shift
-        if (art == ART_PORTAMENTO || iv > 4.0f) tau *= s.glideMul;                       // character: audible shifts
-        gk = 1.0f / (strClamp(tau, 0.006f, 0.4f) * STR_SR);
+        if (art == ART_PORTAMENTO) t1090 = (0.12f + 0.008f * iv) * weight;
+        else if (iv <= 4.0f)       t1090 = 0.012f;
+        else                       t1090 = (0.045f + 0.004f * iv) * weight;
+        if (art == ART_PORTAMENTO || iv > 4.0f) t1090 *= s.glideMul;
+        v.slDip = (art == ART_PORTAMENTO || iv > 4.0f) ? 0.11f : 0.0f;   // ~1 dB lighter on an audible shift
+      } else {
+        t1090 = 2.2f / (strClamp(AA.glide, 0.00005f, 0.05f) * STR_SR); // the stroke's own pitch settling
+        v.slDip = 0.0f;
       }
-      v.glideK = strClamp(gk, 0.00005f, 0.05f);
+      if (s.brain.nHist) t1090 = fminf(t1090, 0.3f * s.brain.predIoi);   // never more than ~a third of the note
+      v.glideT = strClamp(t1090 / 0.61f, 0.006f, 0.6f) * STR_SR;         // smoothstep: 10-90 % = 0.61 of it
+      v.glideK = strClamp(AA.glide, 0.00005f, 0.05f);
     }
     // dynamic curve (HAESE P(D)): above normal playing the level grows ~30 %
     // as steeply (the tone still gets brighter and grippier), below normal it
@@ -1712,6 +1731,8 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
         float tau = v.relStop ? (0.065f + 0.025f * (1.0f - releaseEnergy))
                               : strClamp(0.16f + 0.10f * s.noteAhead, 0.16f, 0.32f);
         if (s.brain.phraseEnd && !v.relStop) tau *= 1.6f;    // v1.37: the end of a phrase rings out
+        v.relHum = strRand(s);                               // v1.60: no two releases quite alike
+        tau *= 1.0f + 0.12f * v.relHum;
         if (v.family == FAM_CELLO) tau *= 1.18f;
         else if (v.family == FAM_BASS) tau *= 1.25f;
         v.relK = 1.0f / (tau * STR_SR);
@@ -1720,7 +1741,8 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
           v.bendRate = -s.fall * 100.0f / (0.25f * STR_SR) * (0.8f + 0.4f * (0.5f + 0.5f * strRand(s)));
         if (v.env > 0.1f && A.mode == MODE_BOW) {
           const float releaseDyn = 0.45f + 0.30f * strClamp(v.vel, 0.0f, 1.0f);
-          v.tran += (v.relStop ? 0.0025f : 0.0015f) * releaseDyn * (0.90f + 0.10f * strRand(s));
+          // v1.60: softer (it stuck out), and it varies from note to note
+          v.tran += (v.relStop ? 0.0015f : 0.0009f) * releaseDyn * (0.70f + 0.30f * (0.5f + 0.5f * strRand(s)));
         }
       }
       if (gate) {
@@ -1783,7 +1805,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
           else if (A.alternate) v.dir = -v.dir;               // up-bow / down-bow
           // A legato finger change keeps the current string length and slides to the new pitch.
           // Detached/retriggered notes start directly at their target pitch.
-          if (!continuing || v.env < 0.05f) v.len = v.lenTarget;
+          if (!continuing || v.env < 0.05f) { v.len = v.slFrom = v.slTo = v.lenTarget; v.slPos = 1e9f; }
           v.vibAmt = 0;                                       // vibrato starts later:
           // v1.37: the straight tone before the vibrato follows the note length
           v.vibDelay = (uint32_t)(strClamp(0.22f * s.noteAhead, 0.04f, 0.18f) * (1.0f + 0.3f * strRand(s)) * STR_SR);
@@ -1820,7 +1842,26 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
       #define STR_K4(k) strKn((k), h)
       v.strokeN += nS;
       // finger travel (speed from stringsControl)
-      v.len += (v.lenTarget - v.len) * STR_K4(v.glideK);
+      if (v.lenTarget != v.slTo) {
+        const float d = v.lenTarget / v.slTo;
+        if (d > 0.9774f && d < 1.0231f) {                  // < 0.4 semitone: drift / CV fine moves
+          v.slTo = v.lenTarget;                            // (a move in progress lands there)
+        } else {                                           // a new move: S-curve from where the finger is
+          v.slFrom = v.len; v.slTo = v.lenTarget; v.slPos = 0.0f;
+          const float rr = v.slTo / v.slFrom;
+          v.slLog = (rr > 1.0231f || rr < 0.9774f) ? 1.0f : 0.0f;   // audible travel (> 0.4 semitone)
+        }
+      }
+      bool travel = false;
+      if (v.slPos < v.glideT) {
+        v.slPos += n4;
+        const float u = v.slPos < v.glideT ? v.slPos / v.glideT : 1.0f;
+        v.len = v.slFrom + (v.slTo - v.slFrom) * (u * u * (3.0f - 2.0f * u));   // (in length: within an octave close to the pitch curve)
+        travel = v.slLog != 0.0f;
+      } else {
+        v.len += (v.slTo - v.len) * STR_K4(0.0021f);       // fine moves: follow in ~10 ms
+      }
+      v.slideAmt += ((travel ? 1.0f : 0.0f) - v.slideAmt) * STR_K4(0.0021f);
       // bow envelope: attack per articulation, release ~60 ms; staccato and
       // spiccato lift the bow after a fixed stroke even if the gate stays high
       bool bowing = v.gate && A.mode == MODE_BOW;
@@ -1836,12 +1877,13 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
         const uint32_t before = v.relN;
         if (v.relN < 0xFFFFFFF0u) v.relN += nS;
         // the finger lifts after ~0.18 s of release: the open string rings on
-        const uint32_t at = (uint32_t)(0.18f * STR_SR);
+        const uint32_t at = (uint32_t)((0.18f + 0.045f * v.relHum) * STR_SR);   // v1.60: ~0.14 ... 0.23 s
         if (!v.fingerOff && !v.relStop && A.mode == MODE_BOW && before < at && v.relN >= at
             && v.openLen > v.len * 1.03f) {
           v.fingerOff = true;
           v.len = v.lenTarget = v.fingerLen = v.openLen;
-          v.tran += 0.0010f * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.0f));
+          v.slFrom = v.slTo = v.openLen; v.slPos = 1e9f;
+          v.tran += 0.0006f * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.0f)) * (0.6f + 0.4f * (0.5f + 0.5f * v.relHum));
         }
       }
       v.restingB = !v.gate && v.relStop && v.relN < (uint32_t)(0.5f * STR_SR);
@@ -1873,7 +1915,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
       // the string length at the end of this block: ramp towards it
       if (v.bendRate != 0.0f) { v.bend += v.bendRate * n4; if (v.bend < -s.fall * 100.0f) { v.bend = -s.fall * 100.0f; v.bendRate = 0.0f; } }
       else if (v.bend != 0.0f) { v.bend *= 1.0f - n4 * (1.0f / (0.06f * STR_SR)); if (v.bend > -0.5f) v.bend = 0.0f; }   // a scoop settles in ~60 ms
-      const float Lend = v.len * (1.0f + v.vibAmt * vibShape) * (1.0f - v.bend * 0.000578f);
+      const float Lend = v.len * (1.0f + v.vibAmt * vibShape * (1.0f - 0.85f * v.slideAmt)) * (1.0f - v.bend * 0.000578f);   // v1.60: vibrato rests while the finger travels
       v.dL = (Lend - v.Lcur) * (1.0f / STR_BLK);           // per step
       v.betaB = s.beta * (0.8f + 0.2f * v.bowMul);
       // bow speed at the end of this block
@@ -1913,6 +1955,11 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
       // bow force for the friction (the accent bites in with extra pressure)
       const float bowPressure = (v.dir > 0.0f) ? 0.998f : 1.002f;
       v.slB = (v.slBase - 2.5f * v.accent * A.bite) * bowPressure;
+      // v1.60: a player lightens the bow as it slows at the release (the
+      // same force on a slowing bow crunches: raucous slips = the release
+      // click). Force follows the bow speed down, each release a bit its own
+      if (!v.gate && A.mode == MODE_BOW)
+        v.slB /= strClamp(v.env, (v.relStop ? 0.3f : 0.25f) + 0.05f * v.relHum, 1.0f);
       v.liftB = (!v.gate && !v.relStop && A.mode == MODE_BOW) ? strClamp(v.env * 4.0f, 0.0f, 1.0f) : 1.0f;
       #undef STR_K4
     }
@@ -1936,7 +1983,12 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     // bridge reflection with a gentle lowpass (string losses)
     v.lp += (bridgeOut - v.lp) * (h == 2 ? 1.0f - (1.0f - s.bridgeK) * (1.0f - s.bridgeK) : s.bridgeK);
     float loss = (v.env > 0.02f) ? s.loss : v.ringLoss;
-    if (!v.gate && v.relStop && v.ringLoss > 0.8f) loss = (v.env > 0.3f) ? s.loss : 0.8f;   // bow resting on the string
+    if (!v.gate && v.relStop && v.ringLoss > 0.8f) {        // bow resting on the string
+      // v1.60: the damping comes in gradually as the bow settles (it used
+      // to switch at once: a step in the string's reflection = a click)
+      const float e = v.env > 0.3f ? 1.0f : v.env * (1.0f / 0.3f);
+      loss = 0.8f + (s.loss - 0.8f) * e * e;
+    }
     const float bridgeRefl = -v.lp * loss;
     const float nutRefl    = -neckOut;
     const float stringVel  = bridgeRefl + nutRefl;
@@ -1992,7 +2044,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     // dynamics: the string alone follows the bow speed unevenly from note to
     // note; a player also uses force and contact point, so the note level
     // follows the dynamic gate too (1 = no dynamic gate = unchanged)
-    const float dyn = v.dynC;
+    const float dyn = v.dynC * (1.0f - v.slDip * v.slideAmt);   // v1.60: the bow lightens a little during an audible shift
     float played = radiated * dyn;
     if (h == 2) {
       // the half-rate string is a little darker and fuller than at full
