@@ -516,6 +516,7 @@ struct StringsEngine {
   // tempo from the gates: vibrato and tremolo lock to it
   uint32_t sinceGate;             // samples since the last gate start
   uint32_t clockPeriod;           // samples per beat (0 = no clock)
+  uint32_t extPulse, extEdgeT;    // v1.63: external clock on ARTIC CV (samples per pulse, 0 = none; last edge)
   // rhythm analysis: the last gate starts (time, velocity) -> pulse, pattern, beat
   uint32_t now;                   // sample counter
   uint32_t onT[STR_ONSETS];       // gate start times (ring)
@@ -778,7 +779,7 @@ static inline void stringsInit(StringsEngine &s) {
   s.air = STR_AIR_DEFAULT;
   s.velocity = 1.0f;
   s.noteDur = 0.6f;                 // free playing: a normal bow
-  s.sinceGate = (uint32_t)(5.0f * STR_SR); s.clockPeriod = 0;   // the first gate counts too
+  s.sinceGate = (uint32_t)(5.0f * STR_SR); s.clockPeriod = 0; s.extPulse = 0; s.extEdgeT = 0;   // the first gate counts too
   s.now = 0; s.onW = 0; s.onN = 0; s.onCount = 0; s.onSeen = 0;
   s.fmP.lp = s.fmB.lp = 0.0f; s.fmP.g = s.fmB.g = 0.0f; s.fmP.hys = 0.15f; s.fmB.hys = 0.04f;   // v1.56: well above the ADC noise (0.02 V was ~4 counts: noise switched pitch FM on -> grain)
   s.fmP.n = s.fmB.n = s.fmP.cross = s.fmB.cross = s.fmP.quiet = s.fmB.quiet = 0;
@@ -1021,6 +1022,22 @@ static inline uint8_t strArticResolve(const StringsEngine &s) {
 
 static inline void stringsControl(StringsEngine &s) {
   stringsTempo(s);
+  // v1.63: an external clock sets the grid and the beat: the pulse is the
+  // clock, the beat the power-of-two multiple of it nearest 128 BPM (so a
+  // 16th, 8th or quarter-note clock all land on the same beat), 4 beats a
+  // bar counted from the clock edges. The gates still shape the notes.
+  if (s.extPulse) {
+    const float P = (float)s.extPulse;
+    int b = 1; float d = 1e9f;
+    for (int k = 1; k <= 8; k <<= 1) {
+      const float e = fabsf(logf(k * P / (STR_BEAT_TARGET * STR_SR)));
+      if (e < d) { d = e; b = k; }
+    }
+    s.pulse = s.extPulse;
+    s.clockPeriod = s.extPulse * (uint32_t)b;
+    s.barPulses = (uint8_t)(4 * b);
+    s.beatAnchor = s.extEdgeT;
+  }
   // v1.61: a note expected short (a stroke that stops by itself) whose gate
   // stays high well past that: the player hears it is a long note after all
   // and keeps bowing -- before, the stroke ended and the rest of the note was
@@ -1694,7 +1711,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     const uint8_t last = (uint8_t)((s.onW + STR_ONSETS - 1) % STR_ONSETS);
     if (s.velocity > s.onV[last]) s.onV[last] = s.velocity;
   }
-  if (s.sinceGate > (uint32_t)(4.0f * STR_SR)) { s.clockPeriod = 0; s.pulse = 0; s.patLen = 0; }   // clock stopped
+  if (s.sinceGate > (uint32_t)(4.0f * STR_SR) && !s.extPulse) { s.clockPeriod = 0; s.pulse = 0; s.patLen = 0; }   // clock stopped
 
   if (gate != s.gatePrev) {
     // v1.34 ensemble: player 1 (the concertmaster) leads, the others follow
