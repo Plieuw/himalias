@@ -488,6 +488,10 @@ struct StringsEngine {
   float lenComp;                  // loop delay compensation (samples)
   float famLp[STR_FAMILIES];       // output lowpass per family (top end roll-off)
   float famLpK[STR_FAMILIES];
+  float famLpKh[STR_FAMILIES];     // v1.67: the same at half rate
+  float hpAh[STR_FAMILIES];       // v1.67: radiation highpass at half rate
+  float fAcc[STR_FAMILIES], sAcc[STR_FAMILIES], dLp, dLc, dRp, dRc;   // v1.67: half-rate family chain
+  uint8_t fph;
   float bowNoise;                 // rosin noise amount
   float transient;                // noise transient amount (1 = normal)
   float air;                      // "air" band amount (top octave lift)
@@ -497,7 +501,7 @@ struct StringsEngine {
   bool  backbeat;                 // v1.49: soul / funk weight on 2 and 4
   float laid, scoop, fall;        // v1.49: laid-back time (s), scoop (cents), phrase-end fall (semitones)  // v1.35: playing character (long arc, attack, heavy-beat weight)
   StrFm fmP, fmB;                 // v1.40: pitch FM (1V/OCT, volts), bow FM (VELOCITY, 0 ... 1)
-  float fmRatio;                  // v1.40: this sample's frequency ratio (pitch FM)
+  float fmRatio, fmInv;           // v1.40: this sample's frequency ratio (pitch FM); v1.67 its inverse
   float fmBow;                    // v1.40: this sample's bow-speed factor (bow FM)
   float fmPress;                  // v1.40: this sample's bow-force factor (bow FM)
   float fmPos;                    // v1.40: this sample's bow-position factor (bow FM)
@@ -555,10 +559,10 @@ static inline float strNoise(uint32_t &state) {
 }
 static inline float strClamp(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
-static inline void strMode(StrMode &m, float hz, float q, float gain) {
-  if (hz < 20.0f || hz > 0.42f * STR_SR) { m.a1 = m.a2 = m.g = 0; return; }
-  const float w = 6.2831853f * hz / STR_SR;
-  const float r = expf(-3.14159265f * hz / (q * STR_SR));   // bandwidth = hz / q
+static inline void strMode(StrMode &m, float hz, float q, float gain, float fs = STR_SR) {
+  if (hz < 20.0f || hz > 0.42f * fs) { m.a1 = m.a2 = m.g = 0; return; }
+  const float w = 6.2831853f * hz / fs;
+  const float r = expf(-3.14159265f * hz / (q * fs));       // bandwidth = hz / q
   m.a1 = 2.0f * r * cosf(w);
   m.a2 = r * r;
   m.g  = gain * (1.0f - r) * 2.0f * sinf(w);                 // peak gain ~ gain
@@ -663,6 +667,7 @@ static inline void strVoiceConst(const StringsEngine &s, StrVoice &v) {
 static inline void stringsFmInput(StringsEngine &s, float pitchV, float bowN) {
   const float hp = strClamp(strFmRun(s.fmP, pitchV), -3.0f, 3.0f);   // 1 V = an octave, +-3 octaves
   s.fmRatio = hp == 0.0f ? 1.0f : exp2f(hp);
+  s.fmInv = hp == 0.0f ? 1.0f : 1.0f / s.fmRatio;          // v1.67: one division per sample, not one per player
   const float hb = strFmRun(s.fmB, bowN);
   // the bow is pushed and pressed at audio rate: speed through zero (the
   // bow reverses) and force (the grip breaks up): growl, creak, sidebands
@@ -710,9 +715,11 @@ static inline void stringsInit(StringsEngine &s) {
   s.rng = 0x2545F491u;
   for (int f = 0; f < STR_FAMILIES; f++) {
     for (int m = 0; m < STR_BODY_MODES; m++) {
-      strMode(s.body[f][m], STR_BODY[f][m][0], STR_BODY[f][m][1], STR_BODY[f][m][2]);
+      // v1.67: the section bodies run at half rate (CPU), the soloist's at full rate
+      strMode(s.body[f][m], STR_BODY[f][m][0], STR_BODY[f][m][1], STR_BODY[f][m][2], 0.5f * STR_SR);
       s.body[f][m].y1 = s.body[f][m].y2 = 0;
-      s.bodyLead[f][m] = s.body[f][m];
+      strMode(s.bodyLead[f][m], STR_BODY[f][m][0], STR_BODY[f][m][1], STR_BODY[f][m][2]);
+      s.bodyLead[f][m].y1 = s.bodyLead[f][m].y2 = 0;
     }
     s.bodyDirect[f] = STR_BODY_DIRECT[f];
   }
@@ -765,7 +772,8 @@ static inline void stringsInit(StringsEngine &s) {
   }
   s.rootHz = 220.0f; s.speed = 0.5f; s.pressure = 0.5f; s.beta = 0.12f; s.speedCV = 1.0f; s.bowBase = 0.113f; s.swellK = 1.0f;
   s.pizz = false; s.vibrato = true; s.tremolo = false; s.mute = false; s.artic = ART_LEGATO;
-  for (int f = 0; f < STR_FAMILIES; f++) { s.famLp[f] = 0; s.famLpLead[f] = 0; s.famLpK[f] = 0.5f; }
+  for (int f = 0; f < STR_FAMILIES; f++) { s.famLp[f] = 0; s.famLpLead[f] = 0; s.famLpK[f] = 0.5f; s.famLpKh[f] = 0.75f; s.fAcc[f] = s.sAcc[f] = 0.0f; }
+  s.dLp = s.dLc = s.dRp = s.dRc = 0.0f; s.fph = 0;
   s.outDivisi = 0; s.dc2x = s.dc2y = 0;
   for (int f = 0; f < STR_FAMILIES; f++) { s.famPan[f] = 0.0f; s.sideLp[f] = 0.0f; s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f; }
   s.leadPan = 0.0f;
@@ -785,7 +793,7 @@ static inline void stringsInit(StringsEngine &s) {
   s.now = 0; s.onW = 0; s.onN = 0; s.onCount = 0; s.onSeen = 0;
   s.fmP.lp = s.fmB.lp = 0.0f; s.fmP.g = s.fmB.g = 0.0f; s.fmP.hys = 0.15f; s.fmB.hys = 0.04f;   // v1.56: well above the ADC noise (0.02 V was ~4 counts: noise switched pitch FM on -> grain)
   s.fmP.n = s.fmB.n = s.fmP.cross = s.fmB.cross = s.fmP.quiet = s.fmB.quiet = 0;
-  s.fmP.pos = s.fmB.pos = s.fmP.on = s.fmB.on = false; s.fmRatio = 1.0f; s.fmBow = 1.0f; s.fmPress = 1.0f; s.fmPos = 1.0f;
+  s.fmP.pos = s.fmB.pos = s.fmP.on = s.fmB.on = false; s.fmRatio = 1.0f; s.fmInv = 1.0f; s.fmBow = 1.0f; s.fmPress = 1.0f; s.fmPos = 1.0f;
   s.curModel = 0; s.xf = s.xfTarget = 1.0f; s.trigOut = 0;
   s.rawOn = 0; s.trigHold = 0; s.rawPrev = false; s.trigGap = false;
   s.noteAhead = 0.6f; s.articLocked = false; s.halfCorr = 0.0f; s.arcMul = s.attackChr = s.beatW = 1.0f; s.backbeat = false; s.laid = s.scoop = s.fall = 0.0f; s.beatAnchor = 0; s.barPulses = 0;
@@ -822,7 +830,10 @@ static inline void stringsInit(StringsEngine &s) {
   // v1.59: a body does not radiate below its lowest notes: the bow's
   // one-sided push at the attack (a bump of ~20 ms) came out as a plop.
   // 12 dB/oct at half the family's lowest open string (-1.9 dB on that note)
-  for (int f = 0; f < STR_FAMILIES; f++) s.hpA[f] = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / STR_SR);
+  for (int f = 0; f < STR_FAMILIES; f++) {
+    s.hpA[f]  = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / STR_SR);
+    s.hpAh[f] = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / (0.5f * STR_SR));
+  }
   for (int f = 0; f <= STR_FAMILIES; f++) { for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f; s.bodyX1[f] = 0.0f; }
 }
 
@@ -1138,6 +1149,7 @@ static inline void stringsControl(StringsEngine &s) {
   for (int f = 0; f < STR_FAMILIES; f++) {
     const float fc = STR_FAMILY_TOP[f] * (s.mute ? 0.45f : 1.0f);
     s.famLpK[f] = 1.0f - expf(-6.2831853f * fc / STR_SR);
+    s.famLpKh[f] = 1.0f - expf(-6.2831853f * fc / (0.5f * STR_SR));
   }
 
   // Expressive modulation follows the player's actual gesture, not the detected beat.
@@ -1880,7 +1892,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
         }
       }
     }
-    if (edge) { strVoiceConst(s, v); v.blk = 0; }
+    if (edge) { strVoiceConst(s, v); v.blk = (uint8_t)(i % STR_BLK); }   // v1.67: players do their block work in different ticks (no CPU spike when all start together)
     if (v.velWin) {                                          // catch the velocity peak
       v.velWin = v.velWin > h ? (uint16_t)(v.velWin - h) : 0;
       const float vn = strClamp(s.velocity, 0.0f, 1.3f);
@@ -2027,7 +2039,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     v.Lcur += v.dL;
     v.bvCur += v.dBv;
 
-    float L = h == 2 ? v.Lcur / (s.fmRatio * 2.0f) + s.halfCorr : v.Lcur / s.fmRatio;   // v1.40 pitch FM; v1.48 in steps
+    float L = h == 2 ? v.Lcur * (0.5f * s.fmInv) + s.halfCorr : v.Lcur * s.fmInv;   // v1.40 pitch FM; v1.48 in steps
     if (L > (float)(STR_NECK_LEN - 8)) L = (float)(STR_NECK_LEN - 8);
     if (L < 8.0f) L = 8.0f;
 
@@ -2094,9 +2106,13 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
 
     // radiated transient: highpassed so it is a scratch, not a thump
     // radiated scratch: band-passed (~1.5 ... 6 kHz) like hair on rosin, not hiss
-    v.tranHp += (tr - v.tranHp) * (h == 2 ? 0.7975f : 0.55f);   // lowpass ~6 kHz
-    v.tBp1 += (v.tranHp - v.tBp1) * (h == 2 ? 0.3276f : 0.18f); // minus lowpass ~1.5 kHz
-    const float trHp = v.tranHp - v.tBp1;
+    float trHp = 0.0f;
+    if (tr != 0.0f || v.tranHp != 0.0f || v.tBp1 != 0.0f) {          // v1.67: nothing to do between scratches
+      v.tranHp += (tr - v.tranHp) * (h == 2 ? 0.7975f : 0.55f);   // lowpass ~6 kHz
+      v.tBp1 += (v.tranHp - v.tBp1) * (h == 2 ? 0.3276f : 0.18f); // minus lowpass ~1.5 kHz
+      trHp = v.tranHp - v.tBp1;
+      if (tr == 0.0f && fabsf(v.tranHp) + fabsf(v.tBp1) < 1e-7f) v.tranHp = v.tBp1 = 0.0f;
+    }
     // louder notes sound brighter: tilt the radiated sound with the velocity
     const float tilt = v.tiltC;                             // fast bow a bit brighter
     // v1.65: the bow drags the string sideways at the attack: a one-sided
@@ -2183,45 +2199,62 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     s.famLpLead[leadFam] += (y - s.famLpLead[leadFam]) * s.famLpK[leadFam];
     lead = s.famLpLead[leadFam];
   }
-  float div = 0.0f, divIn = 0.0f, divL = 0.0f, divR = 0.0f, airL = 0.0f, airR = 0.0f;
+  // v1.67: the family chain (radiation highpass, presence peak, body,
+  // top roll-off, stereo spread) runs at half rate on the average of each
+  // sample pair, its output interpolated -- the bodies end at 3.3 kHz, the
+  // "air" band above 9.5 kHz is still taken at the full rate. Same sound,
+  // about half of this work.
+  float divL, divR, airL = 0.0f, airR = 0.0f;
   for (int f = 0; f < STR_FAMILIES; f++) {
-    StrMode *m = s.body[f];
-    float x = famBus[f];
-    if (x != 0.0f || fabsf(s.hpS[f][3]) > 1e-9f) x = strHp2(s.hpS[f], s.hpA[f], x);   // v1.59: no plop
-    if (!solo && x == 0.0f && !((s.famUsed >> f) & 1)) {      // v1.58: a family not playing: no peak filter work
-      s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f;
-    } else if (!solo) {
-      // v1.48: the half-rate strings lose a little presence around 2 kHz:
-      // a peak (+4 dB at 2.2 kHz, Q 0.8) per section gives it back
-      static const float b0 = 1.0728f, b1 = -1.6779f, b2 = 0.6784f, a1 = -1.6779f, a2 = 0.7512f;
-      const float y = b0 * x + b1 * s.pkX1[f] + b2 * s.pkX2[f] - a1 * s.pkY1[f] - a2 * s.pkY2[f];
-      s.pkX2[f] = s.pkX1[f]; s.pkX1[f] = x; s.pkY2[f] = s.pkY1[f]; s.pkY1[f] = y;
-      x = y;
-    }
-    divIn += x;
-    // skip bodies nobody plays on, once they have rung out
-    if (!((s.famUsed >> f) & 1)) {
-      const float e = m[0].y1 * m[0].y1 + m[1].y1 * m[1].y1 + m[2].y1 * m[2].y1;
-      if (e < 1e-12f) continue;
-    }
-    float y = x * s.bodyDirect[f];
-    for (int k = 0; k < STR_BODY_MODES; k++) {
-      const float yy = m[k].a1 * m[k].y1 - m[k].a2 * m[k].y2 + m[k].g * x;
-      m[k].y2 = m[k].y1;
-      m[k].y1 = yy;
-      y += yy;
-    }
-    s.famLp[f] += (y - s.famLp[f]) * s.famLpK[f];            // top end roll-off
-    // v1.45 stereo: the family at its place, its players spread around it
-    // (balance law: the centre keeps full level in both outputs)
-    const float p = s.famPan[f];
-    s.sideLp[f] += (sideBus[f] * s.bodyDirect[f] - s.sideLp[f]) * s.famLpK[f];
-    divL += s.famLp[f] * (p > 0.0f ? 1.0f - p : 1.0f) - s.sideLp[f];
-    divR += s.famLp[f] * (p < 0.0f ? 1.0f + p : 1.0f) + s.sideLp[f];
+    const float p = s.famPan[f], x = famBus[f];
     airL += x * (p > 0.0f ? 1.0f - p : 1.0f);
     airR += x * (p < 0.0f ? 1.0f + p : 1.0f);
   }
-  (void)div; (void)divIn;
+  s.fph ^= 1;
+  if (s.fph) {
+    for (int f = 0; f < STR_FAMILIES; f++) { s.fAcc[f] = famBus[f]; s.sAcc[f] = sideBus[f]; }
+    divL = 0.5f * (s.dLp + s.dLc); divR = 0.5f * (s.dRp + s.dRc);
+  } else {
+    float nL = 0.0f, nR = 0.0f;
+    for (int f = 0; f < STR_FAMILIES; f++) {
+      StrMode *m = s.body[f];
+      float x = 0.5f * (s.fAcc[f] + famBus[f]);
+      const float sd = 0.5f * (s.sAcc[f] + sideBus[f]);
+      if (x != 0.0f || fabsf(s.hpS[f][3]) > 1e-9f) x = strHp2(s.hpS[f], s.hpAh[f], x);   // v1.59: no plop
+      if (!solo && x == 0.0f && !((s.famUsed >> f) & 1)) {
+        s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f;
+      } else if (!solo) {
+        // v1.48: the half-rate strings lose a little presence around 2 kHz:
+        // a peak (+4 dB at 2.2 kHz, Q 0.8) per section gives it back
+        // (v1.67: the same filter designed for the half rate)
+        static const float b0 = 1.12523f, b1 = -1.31432f, b2 = 0.44678f, a1 = -1.31432f, a2 = 0.57201f;
+        const float y = b0 * x + b1 * s.pkX1[f] + b2 * s.pkX2[f] - a1 * s.pkY1[f] - a2 * s.pkY2[f];
+        s.pkX2[f] = s.pkX1[f]; s.pkX1[f] = x; s.pkY2[f] = s.pkY1[f]; s.pkY1[f] = y;
+        x = y;
+      }
+      // skip bodies nobody plays on, once they have rung out
+      if (!((s.famUsed >> f) & 1)) {
+        const float e = m[0].y1 * m[0].y1 + m[1].y1 * m[1].y1 + m[2].y1 * m[2].y1;
+        if (e < 1e-12f && sd == 0.0f) continue;
+      }
+      float y = x * s.bodyDirect[f];
+      for (int k = 0; k < STR_BODY_MODES; k++) {
+        const float yy = m[k].a1 * m[k].y1 - m[k].a2 * m[k].y2 + m[k].g * x;
+        m[k].y2 = m[k].y1;
+        m[k].y1 = yy;
+        y += yy;
+      }
+      s.famLp[f] += (y - s.famLp[f]) * s.famLpKh[f];            // top end roll-off
+      // v1.45 stereo: the family at its place, its players spread around it
+      // (balance law: the centre keeps full level in both outputs)
+      const float p = s.famPan[f];
+      s.sideLp[f] += (sd * s.bodyDirect[f] - s.sideLp[f]) * s.famLpKh[f];
+      nL += s.famLp[f] * (p > 0.0f ? 1.0f - p : 1.0f) - s.sideLp[f];
+      nR += s.famLp[f] * (p < 0.0f ? 1.0f + p : 1.0f) + s.sideLp[f];
+    }
+    s.dLp = s.dLc; s.dLc = nL; s.dRp = s.dRc; s.dRc = nR;
+    divL = s.dLp; divR = s.dRp;
+  }
   const float lp = s.leadPan;
   const float gLl = lp > 0.0f ? 1.0f - lp : 1.0f, gLr = lp < 0.0f ? 1.0f + lp : 1.0f;
   // air: the top octave of the raw strings on top of the bodies
