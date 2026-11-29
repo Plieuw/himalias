@@ -443,6 +443,15 @@ static inline float strFmRun(StrFm &f, float x) {
 
 struct StringsEngine {
   StrVoice v[STR_VOICES];
+  // v1.69: desk partners. In an ensemble every family's players get a second
+  // desk: two delayed copies of the whole family (own seat delays 4-14 ms,
+  // own slow intonation drift, own level, the other side of the stage), so
+  // 6 players sound like ~12 and every divisi part is played by more players.
+  // Per family, not per player: one write and two reads (CPU)
+  float fh[STR_FAMILIES][STR_HIST]; uint16_t fhw;
+  float deskDel[STR_FAMILIES][2], deskDelT[STR_FAMILIES][2], deskMod[STR_FAMILIES][2], deskG[STR_FAMILIES][2];
+  float deskGain;                 // 0 with a soloist, fades in with an ensemble
+  uint32_t deskRng;               // its own random numbers (the players' stay as they were)
   StrMode body[STR_FAMILIES][STR_BODY_MODES];      // divisi players (2 ... 6)
   StrMode bodyLead[STR_FAMILIES][STR_BODY_MODES];  // player 1 (same resonances, own state)
   float famLpLead[STR_FAMILIES];
@@ -830,6 +839,14 @@ static inline void stringsInit(StringsEngine &s) {
   s.gatePrev = false;
   s.slope = 3.0f; s.loss = 0.95f; s.bridgeK = 0.7f; s.lenComp = 0.0f;
   s.dcx = s.dcy = 0; s.level = 1.0f; s.famUsed = 1;
+  for (int f = 0; f < STR_FAMILIES; f++) {
+    for (int k = 0; k < STR_HIST; k++) s.fh[f][k] = 0.0f;
+    for (int j = 0; j < 2; j++) {
+      s.deskDel[f][j] = s.deskDelT[f][j] = (j ? 0.011f : 0.0055f) * STR_SR * (0.9f + 0.05f * (float)(f + 1));
+      s.deskMod[f][j] = 0.0f; s.deskG[f][j] = 0.92f + 0.05f * (float)((f * 3 + j) % 4);
+    }
+  }
+  s.fhw = 0; s.deskGain = 0.0f; s.deskRng = 0x2545F491u;
   // v1.59: a body does not radiate below its lowest notes: the bow's
   // one-sided push at the attack (a bump of ~20 ms) came out as a plop.
   // 12 dB/oct at half the family's lowest open string (-1.9 dB on that note)
@@ -1411,6 +1428,22 @@ static inline void stringsControl(StringsEngine &s) {
     }
     if (best < 0) { v.dbl = false; if (nActive > 1) nActive--; s.level = 1.0f / sqrtf((float)nActive); }   // silent: not counted
     else v.dblSrc = (uint8_t)best;
+  }
+  // v1.69 desk partners: a slow intonation drift per desk; the ensemble's
+  // level is shared with them (a copy adds up more than a free player)
+  {
+    for (int f = 0; f < STR_FAMILIES; f++) for (int j = 0; j < 1; j++) {
+      s.deskRng = s.deskRng * 1664525u + 1013904223u;
+      if ((s.deskRng >> 24) < 2u) {                         // ~1 in 128 control ticks: a new drift
+        s.deskRng = s.deskRng * 1664525u + 1013904223u;
+        s.deskMod[f][j] = 0.0010f * STR_SR * ((float)(s.deskRng >> 8) * (2.0f / 16777216.0f) - 1.0f);
+      }
+      s.deskDel[f][j] += (s.deskDelT[f][j] + s.deskMod[f][j] - s.deskDel[f][j]) * 0.0102f;
+    }
+    // with fewer real players (CPU guard) the copies are fuller (they replace what the doublers lack)
+    const float deskT = solo ? 0.0f : 1.0f + 0.35f * (1.0f - (float)s.realNow / (float)STR_VOICES);
+    s.deskGain += (deskT - s.deskGain) * 0.1f;
+    if (!solo) s.level *= 0.90f;                          // more players, the same overall level (measured)
   }
   if (solo) s.level *= 1.3f;
   if (s.mute) s.level *= 0.75f;
@@ -2203,6 +2236,20 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     v.dblG += (1.0f - v.dblG) * 0.002f;                      // fades in when it takes over
     const float x = strRead(src.hist, STR_HIST - 1, src.hw, d) * v.hum * v.dblG * 0.86f;   // a copy adds up more than a free player
     famBus[v.family] += x; sideBus[v.family] += x * v.panOff;
+  }
+
+  // v1.69 desk partners (written before player 1 joins the bus: it has its own desk partner among the players)
+  if (s.deskGain > 0.001f) {
+    for (int f = 0; f < STR_FAMILIES; f++) {
+      const float x = famBus[f] + (f == leadFam && !solo ? leadBus : 0.0f);
+      s.fh[f][s.fhw] = x;
+      if (!((s.famUsed >> f) & 1)) continue;
+      // the second desk of every part: delayed, drifting, on the other side
+      const float a = strRead(s.fh[f], STR_HIST - 1, s.fhw, s.deskDel[f][0]) * (s.deskG[f][0] * s.deskGain);
+      famBus[f] += 0.8f * a;
+      sideBus[f] += (f & 1 ? 0.45f : -0.45f) * a;
+    }
+    s.fhw = (uint16_t)((s.fhw + 1) & (STR_HIST - 1));
   }
 
   // v1.47: in an ensemble player 1 sits in its section: it shares the
