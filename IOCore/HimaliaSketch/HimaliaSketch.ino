@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.69.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.70.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -950,9 +950,11 @@ void loop() {
   strings.rootHz = hz;
 
   // ---- articulation: SQUARES MAIN TUNE knob + CV (12 steps, CV can sequence them)
-  //      in playing order: AUTO (the gate length decides), portamento, legato,
-  //      detache, martele, staccato, spiccato, pizzicato, then the tone colours
-  //      soft -> harsh: flageolet, sul tasto, sul ponticello, col legno
+  //      v1.69 order, long to short: AUTO (the gate length decides), legato,
+  //      portamento, the long tone colours (sul tasto, flageolet, sul
+  //      ponticello), the strokes from long to short (detache, martele,
+  //      staccato, spiccato), then the struck and plucked ones at the end
+  //      (col legno, pizzicato)
   uint16_t art_poti = adc51.val0[3];
   uint16_t art_jack = adc51.val1[1];
   // knob picks the articulation, the CV adds 1 V per articulation step (so a
@@ -963,7 +965,10 @@ void loop() {
   if(art_cv) art += (int)lroundf(cvVolts(art_jack));
   if(art < 0) art = 0;
   if(art > ART_KNOB_STEPS - 1) art = ART_KNOB_STEPS - 1;
-  strings.artic = art == 0 ? (uint8_t)ART_AUTO : (uint8_t)(art - 1);
+  static const uint8_t ART_ORDER[ART_KNOB_STEPS] = {
+    ART_AUTO, ART_LEGATO, ART_PORTAMENTO, ART_TASTO, ART_FLAGEOLET, ART_PONTICELLO,
+    ART_DETACHE, ART_MARTELE, ART_STACCATO, ART_SPICCATO, ART_COL_LEGNO, ART_PIZZICATO };
+  strings.artic = ART_ORDER[art];
   strings.articLocked = art_cv;                                   // an explicit CV wins over the gate length
 
   // ---- bow pressure: SAMPLE SELECT knob + CV
