@@ -273,6 +273,10 @@ struct StrVoice {
   int8_t semisNow;                     // the layout pitch it plays (semitones)
   uint8_t revoice;                     // v1.68: control ticks left of a divisi part change (a finger change, no slide)
   float glHum;                         // v1.68: this player's own shift speed (0.85 ... 1.15)
+  uint8_t glMode;                      // v1.78 glide kind: 0 finger change, 1 legato, 2 portamento, 3 stroke
+  float glW, glStroke, glCap;          // v1.78 weight (x character), stroke settling time, cap (s)
+  bool glSolo, inHand;                 // v1.78: the move stays inside first position (a finger drop, no shift)
+  uint16_t jumpWin;                    // v1.78: samples after a new (detached) note in which its pitch jumps in
   float dDel, dDelT, dMod, dblG, hum;  // delay (samples), its target, drift, fade, level
   float dGG;                           // v1.70: the doubler's gain (hum x fade), control rate
   // v1.47 block processing (every STR_BLK samples) and the per-sample ramps
@@ -777,6 +781,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.attackK = 1.0f / (0.075f * STR_SR);
     v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.dcLp = v.dcLp2 = 0.0f; v.dcK = 0.002f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
     for (int k = 0; k < STR_HIST; k++) v.hist[k] = 0.0f;
+    v.glMode = 3; v.glSolo = true; v.inHand = false; v.jumpWin = 0; v.glW = 1.0f; v.glStroke = 0.01f; v.glCap = 1.0f;
     v.revoice = 0; v.glHum = 0.85f + 0.3f * (0.5f + 0.5f * strRand(s));
     v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f; v.dGG = 0.0f;
     v.outCur = v.outPrev = v.o2 = v.o3 = v.outHold = v.eqPrev = 0.0f; v.bend = v.bendRate = 0.0f; v.seatDel = 0;
@@ -1025,17 +1030,70 @@ static inline void stringsTempo(StringsEngine &s) {
   }
 }
 
+// v1.78: the time of a finger move from its interval (v1.75 interval law).
+// Called by control and at once by strFingerMove when a new move starts, so
+// a move never runs with the time of the previous interval (it did for one
+// control tick: a 4-semitone drop could take the 7-semitone shift's time).
+static inline void strGlideTime(StrVoice &v, bool solo) {
+  const float iv = v.slideSemis;
+  float t1090;
+  v.slDip = 0.0f;
+  if (v.glMode == 0) t1090 = 0.012f;                         // divisi part change = finger change
+  else if (v.glMode == 3) t1090 = v.glStroke;                // the stroke's own pitch settling
+  else {
+    // research: time ~ interval^0.6 (semitone ~50 ms, fourth ~100 ms,
+    // octave ~215 ms for portamento); legato: inside the hand (up to a
+    // major third) the finger just drops (~12 ms), a shift slides
+    // (iv / 12)^0.6 from a table per semitone (no powf: this also runs at a
+    // gate edge for every player at once)
+    static const float IVR[26] = { 0.073f, 0.225f, 0.341f, 0.435f, 0.517f, 0.592f, 0.660f, 0.724f, 0.785f,
+                                   0.841f, 0.896f, 0.949f, 1.000f, 1.049f, 1.097f, 1.143f, 1.189f, 1.233f,
+                                   1.275f, 1.318f, 1.359f, 1.399f, 1.438f, 1.477f, 1.516f, 1.516f };
+    const float ic = strClamp(iv, 0.5f, 24.0f);
+    const int ii = (int)ic;
+    const float ivr = IVR[ii] + (IVR[ii + 1] - IVR[ii]) * (ic - (float)ii);
+    if (v.glMode == 2)     t1090 = fmaxf(0.03f, 0.216f * ivr) * v.glW;
+    else if (iv < 4.5f || v.inHand) t1090 = 0.012f;
+    else                   t1090 = 0.095f * ivr * v.glW;
+    if (v.glMode == 2 || (iv >= 4.5f && !v.inHand)) v.slDip = solo ? 0.11f : 0.07f;   // lighter bow on an audible shift
+  }
+  t1090 = fminf(t1090, v.glCap);                             // never more than ~a third of the note
+  v.glideT = strClamp(t1090 / 0.61f, 0.006f, 0.6f) * STR_SR; // smoothstep: 10-90 % = 0.61 of it
+}
+
 // v1.35: a legato pitch change while the note sounds. A finger can only
 // slide along ONE string: the new note has to lie on the string the finger
 // is on (at or above its open pitch) and within an octave. Otherwise the
 // player crosses to the string of the new note: the pitch changes at once
 // (with a soft finger click), no slide across strings.
+// v1.78 no impossible slides: the finger also stays within reach of the
+// string it is on. Up to a fifth above the open string (first position,
+// 4th finger) it may stay; higher only if the new note belongs to this
+// string anyway (no higher string below it). Before, a legato line climbed
+// one string for ever (G3 -> D4 -> A4 -> E5 all slid along the G string).
 static inline void strFingerMove(StringsEngine &s, StrVoice &v, float newLen, float newOpen) {
   const float semis = 12.0f * log2f(strClamp(v.len, 1.0f, 1e5f) / strClamp(newLen, 1.0f, 1e5f));
   if (fabsf(semis) < 0.4f) { v.lenTarget = newLen; return; }            // drift, vibrato centre: nothing to decide
-  const bool onString = v.slideOpen <= 0.0f || newLen <= v.slideOpen * 1.01f;
+  bool onString = v.slideOpen <= 0.0f || newLen <= v.slideOpen * 1.01f;
+  bool inHand = false;
+  if (onString && v.slideOpen > 0.0f) {
+    const float rNew = v.slideOpen / strClamp(newLen, 1.0f, 1e5f);   // the new note over the open string (> 1.5434 = a fifth+)
+    const bool ownString = newOpen > 0.0f && fabsf(newOpen / v.slideOpen - 1.0f) < 0.02f;
+    // the current note is the open pitch of the new note's string: the
+    // player may as well be on that string already (open A4 -> E5: A string)
+    const bool fromItsOpen = newOpen > 0.0f && fabsf(v.len / newOpen - 1.0f) < 0.02f;
+    if (fromItsOpen) v.slideOpen = newOpen;
+    else if (rNew > 1.5434f && !ownString) onString = false;             // out of reach: cross
+    // both notes inside first position: the hand stays, a finger just drops
+    // or lifts -- no audible shift. Reach above the open string: violin /
+    // viola a fifth (4th finger), cello a major third (with extension),
+    // bass a whole tone
+    static const float REACH[STR_FAMILIES] = { 1.5434f, 1.5434f, 1.2968f, 1.1548f };   // 7.5 / 4.5 / 2.5 semitones
+    const float rr = REACH[v.family < STR_FAMILIES ? v.family : 0];
+    inHand = v.slideOpen < rr * strClamp(newLen, 1.0f, 1e5f) && v.slideOpen < rr * v.len;
+  }
   if (onString && fabsf(semis) <= STR_SLIDE_MAX) {
-    if (fabsf(newLen - v.lenTarget) > 0.01f * newLen) v.slideSemis = fabsf(semis);   // a new move
+    if (fabsf(newLen - v.lenTarget) > 0.01f * newLen) { v.slideSemis = fabsf(semis); v.inHand = inHand; strGlideTime(v, v.glSolo); }   // a new move (decided once, not again mid-slide)
     v.lenTarget = newLen;                                    // slide on the same string
     v.openLen = v.slideOpen > 0.0f ? v.slideOpen : newOpen;  // the finger stays on it
   } else {
@@ -1315,34 +1373,17 @@ static inline void stringsControl(StringsEngine &s) {
       // a finger drop ~12 ms; the cello / bass hand travels further; the
       // romantic / film character lets shifts be heard (glideMul); a fast
       // tempo leaves less time (slides get steeper as tempo rises)
-      float t1090;
-      const float iv = v.slideSemis;
-      if (v.revoice) {
-        t1090 = 0.012f; v.slDip = 0.0f;                           // v1.68: divisi part change = finger change
-      } else if (AA.legato && AA.glide > 0.0f) {
-        // v1.68 per section: the further the hand travels the longer the
-        // shift (violin 1, viola 1.08, cello 1.2, bass 1.35); a section
-        // hides its shifts more than a soloist (x0.75) and no two players
-        // shift alike (own speed +-15 %)
-        static const float FAM_W[STR_FAMILIES] = { 1.0f, 1.08f, 1.2f, 1.35f };
-        const float weight = FAM_W[fam < STR_FAMILIES ? fam : 0] * (solo ? 1.0f : 0.75f * v.glHum);
-        // v1.75 interval law (research: glide rates grow with the interval --
-        // cello portamenti ~600-4500 Hz/s, sung glides 500-8000 Hz/s rising
-        // with interval size; transition time grows with the step but far
-        // less than the step): time ~ interval^0.6. A semitone glides in
-        // ~50 ms, a fourth ~100 ms, an octave ~215 ms (was 128 / 160 / 216)
-        const float ivr = powf(strClamp(iv, 0.5f, 24.0f) * (1.0f / 12.0f), 0.6f);
-        if (art == ART_PORTAMENTO) t1090 = fmaxf(0.03f, 0.216f * ivr) * weight;
-        else if (iv <= 4.0f)       t1090 = 0.012f;
-        else                       t1090 = 0.095f * ivr * weight;
-        if (art == ART_PORTAMENTO || iv > 4.0f) t1090 *= s.glideMul;
-        v.slDip = (art == ART_PORTAMENTO || iv > 4.0f) ? (solo ? 0.11f : 0.07f) : 0.0f;   // lighter bow on an audible shift
-      } else {
-        t1090 = 2.2f / (strClamp(AA.glide, 0.00005f, 0.05f) * STR_SR); // the stroke's own pitch settling
-        v.slDip = 0.0f;
-      }
-      if (s.brain.nHist) t1090 = fminf(t1090, 0.3f * s.brain.predIoi);   // never more than ~a third of the note
-      v.glideT = strClamp(t1090 / 0.61f, 0.006f, 0.6f) * STR_SR;         // smoothstep: 10-90 % = 0.61 of it
+      // v1.68 per section: the further the hand travels the longer the
+      // shift (violin 1, viola 1.08, cello 1.2, bass 1.35); a section hides
+      // its shifts more than a soloist (x0.75) and no two players shift
+      // alike (own speed +-15 %); the character's glideMul on audible moves
+      static const float FAM_W[STR_FAMILIES] = { 1.0f, 1.08f, 1.2f, 1.35f };
+      v.glMode = v.revoice ? 0 : (AA.legato && AA.glide > 0.0f ? (art == ART_PORTAMENTO ? 2 : 1) : 3);
+      v.glW = FAM_W[fam < STR_FAMILIES ? fam : 0] * (solo ? 1.0f : 0.75f * v.glHum) * s.glideMul;
+      v.glStroke = 2.2f / (strClamp(AA.glide, 0.00005f, 0.05f) * STR_SR);
+      v.glCap = s.brain.nHist ? 0.3f * s.brain.predIoi : 1.0f;
+      v.glSolo = solo;
+      strGlideTime(v, solo);
       v.glideK = strClamp(AA.glide, 0.00005f, 0.05f);
     }
     // dynamic curve (HAESE P(D)): above normal playing the level grows ~30 %
@@ -1397,6 +1438,7 @@ static inline void stringsControl(StringsEngine &s) {
         if (o <= hz * 0.97f) oh = o;
         if (fabsf(hz / o - 1.0f) < 0.006f) open = true;         // within ~10 cents: the open string itself
       }
+      if (oh <= 0.0f) oh = OPEN[fam][0] * (solo ? 1.0f : v.detune);   // v1.78: the lowest string itself (was 0 = "any")
       v.openNext = oh > 0.0f ? strClamp(STR_SR / oh - strLpDelay(s.bridgeK, oh) - s.lenComp, 8.0f, (float)(STR_NECK_LEN - 8)) : 0.0f;
       // v1.66 decay (research: a stopped note loses energy into the
       // fingertip, open strings ring on much longer; shorter, higher-up
@@ -1409,7 +1451,13 @@ static inline void stringsControl(StringsEngine &s) {
     v.ringNext = powf(0.001f, 1.0f / (A.ring * M.ring * ringMul * (s.mute ? 0.6f : 1.0f) * hz));
     // while a note is released it keeps its pitch (a sequencer may already
     // be on the next note); the next gate takes the new one
-    if (v.gate && v.env > 0.05f && !v.fingerOff) {
+    if (v.gate && v.jumpWin) {
+      // v1.78: a new detached note whose pitch CV arrived just after the
+      // gate (control runs in the main loop): it starts there, no scoop
+      // from the previous note
+      v.len = v.lenTarget = v.fingerLen = v.slFrom = v.slTo = v.lenNext; v.slPos = 1e9f;
+      v.ringLoss = v.ringNext; v.openLen = v.slideOpen = v.openNext;
+    } else if (v.gate && v.env > 0.05f && !v.fingerOff) {
       strFingerMove(s, v, v.lenNext, v.openNext); v.ringLoss = v.ringNext;   // pitch moves under a held note
     } else if (v.gate || v.relN > (uint32_t)(3.0f * STR_SR)) {
       v.lenTarget = v.lenNext; v.ringLoss = v.ringNext; v.openLen = v.slideOpen = v.openNext;
@@ -1879,6 +1927,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
 
     // this player's gate (after the onset delay)
     bool edge = false;                                       // v1.46: refresh the constants after it
+    if (v.jumpWin) v.jumpWin = v.jumpWin > h ? (uint16_t)(v.jumpWin - h) : 0;
     if (v.onset) v.onset = v.onset > (uint32_t)h ? v.onset - (uint32_t)h : 0;
     else if (v.gate != gate) {
       v.gate = gate; edge = true;
@@ -1967,7 +2016,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
           else if (A.alternate) v.dir = -v.dir;               // up-bow / down-bow
           // A legato finger change keeps the current string length and slides to the new pitch.
           // Detached/retriggered notes start directly at their target pitch.
-          if (!continuing || v.env < 0.05f) { v.len = v.slFrom = v.slTo = v.lenTarget; v.slPos = 1e9f; }
+          if (!continuing || v.env < 0.05f) { v.len = v.slFrom = v.slTo = v.lenTarget; v.slPos = 1e9f; v.jumpWin = (uint16_t)(0.008f * STR_SR); }
           v.vibAmt = 0;                                       // vibrato starts later:
           // v1.37: the straight tone before the vibrato follows the note length
           v.vibDelay = (uint32_t)(strClamp(0.22f * s.noteAhead, 0.04f, 0.18f) * (1.0f + 0.3f * strRand(s)) * STR_SR);

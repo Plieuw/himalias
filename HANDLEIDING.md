@@ -116,8 +116,9 @@ ARTIC op AUTO kiest de streek zoals een speler dat doet, op basis van gatelengte
 Romantisch en soul leunen naar langere streken, funk naar kortere.
 
 ### Glijden en legato
-- Glijden gaat alleen over één snaar, tot hooguit een octaaf.
-- Legato binnen de hand is een vingerval; een positiewissel geeft een korte glijder.
+- Glijden gaat alleen over één snaar, tot hooguit een octaaf, en alleen binnen bereik: op een lagere snaar tot een kwint boven de losse snaar, daarboven wisselt de speler van snaar (zonder glijder). Alleen de hoogste snaar klimt verder.
+- Legato binnen de eerste positie is een vingerval (viool/altviool tot een kwint boven de losse snaar, cello een grote terts, bas een hele toon); een positiewissel geeft een korte glijder.
+- Een losse noot (geen legato) begint altijd op zijn eigen toon, ook als de pitch-CV net na de gate komt.
 - Portamento is een bewuste glijder.
 
 ### Velocity

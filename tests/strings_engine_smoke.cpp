@@ -495,6 +495,34 @@ int main() {
     }
   }
 
+  // v1.78 no impossible slides: a legato line G3 D4 A4 E5 does not climb the
+  // G string (each note within reach of its string), and a detached note
+  // whose pitch CV arrives just after its gate starts on its pitch (no scoop)
+  {
+    stringsInit(s); s.instrument = MDL_SOLO_VIOLIN; s.artic = ART_LEGATO; s.rootHz = 196.0f; stringsControl(s);
+    const float line[] = { 293.7f, 440.0f, 659.3f, 987.8f };
+    for (int n = 0; n < 20000; ++n) { if ((n & 127) == 0) stringsControl(s); stringsTick(s, true); }
+    for (float hz : line) {
+      s.rootHz = hz;
+      for (int n = 0; n < 20000; ++n) { if ((n & 127) == 0) stringsControl(s); stringsTick(s, true); }
+      const float op = s.v[0].slideOpen > 0.0f ? s.v[0].slideOpen : STR_SR / 196.0f;   // (0 = the G string before v1.78)
+      const float above = 12.0f * std::log2(op / s.v[0].len);
+      const bool top = op < STR_SR / 600.0f;   // the E string may climb
+      if (above > 7.6f && !top) { std::printf("FAIL legato %.0f Hz %.1f semitones up its string\n", hz, above); ++fails; }
+    }
+    stringsInit(s); s.instrument = MDL_SOLO_VIOLIN; s.artic = ART_DETACHE; s.rootHz = 440.0f; stringsControl(s);
+    int ctl = 0; float worst = 0.0f;
+    for (int k = 0; k < 6; ++k) {
+      for (int n = 0; n < 12000; ++n) {
+        if (n == 60) s.rootHz = (k & 1) ? 440.0f : 587.3f;      // CV 1.3 ms after the gate
+        if ((ctl++ & 127) == 0) stringsControl(s);
+        stringsTick(s, n < 9000);
+        if (k > 0 && n > 300 && n < 1000) worst = std::fmax(worst, std::fabs(s.v[0].len / s.v[0].lenTarget - 1.0f));
+      }
+    }
+    if (worst > 0.01f) { std::printf("FAIL detached note scoops from the previous pitch (%.3f)\n", worst); ++fails; }
+  }
+
   // v1.35 legato: a finger drop inside the hand is quick, a shift is a short
   // slide, portamento a long one
   {
@@ -741,6 +769,6 @@ int main() {
 
   if (fails) { std::printf("%d check(s) failed\n", fails); return 1; }
   std::printf("strings DSP test passed (%d instruments x %d layouts, %d articulations, intonation, "
-              "pizzicato, tremolo, release, adaptive modulation, divisi output, velocity, ostinato tempo, output ceiling, deterministic phrase, phrase analysis, characters, gate-length articulation, look-ahead, down-bows, long arc, leader, aftertouch, one-string slides, legato, velocity phrasing, tempo-aware strokes, phrase ends, humanize, audio-rate FM, triggers, model fade, trigger out, doublers, styles, phrase divisi)\n", (int)INS_COUNT, (int)LAY_COUNT, (int)ART_COUNT);
+              "pizzicato, tremolo, release, adaptive modulation, divisi output, velocity, ostinato tempo, output ceiling, deterministic phrase, phrase analysis, characters, gate-length articulation, look-ahead, down-bows, long arc, leader, aftertouch, one-string slides, reach, no scoop, legato, velocity phrasing, tempo-aware strokes, phrase ends, humanize, audio-rate FM, triggers, model fade, trigger out, doublers, styles, phrase divisi)\n", (int)INS_COUNT, (int)LAY_COUNT, (int)ART_COUNT);
   return 0;
 }
