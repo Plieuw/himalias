@@ -669,7 +669,7 @@ static inline void strVoiceConst(const StringsEngine &s, StrVoice &v) {
   const StrArticDef &A = STR_ARTIC[s.articEff < ART_COUNT ? s.articEff : (uint8_t)ART_LEGATO];
   v.dynC  = v.gain * v.bowGain * STR_VEL_LEV(v.vel) * v.levComp * v.atLev * s.speedLev;
   v.tiltC = 0.65f * (v.vel - 0.7f) + 0.25f * (v.bowMul - 1.0f);
-  v.vibC  = v.vibDepth * 0.8f * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.25f))   // v1.72: not from the bow speed any more
+  v.vibC  = v.vibDepth * (0.6f + 0.4f * s.speed) * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.25f))   // v1.73: with the bow speed again (more bow, more vibrato)
           * (0.85f + 0.15f * s.pressure) * v.vibIntent * v.atVib;
   v.bvC   = s.bowBase * s.speedCV * A.speed * v.speedScale * v.bowMul;
 }
@@ -1163,10 +1163,10 @@ static inline void stringsControl(StringsEngine &s) {
   // the CLOCK RATE knob: bow speed on a log scale like real bow speeds,
   // ~9 cm/s (fully left) ... ~25 cm/s (centre) ... ~70 cm/s (fully right)
   s.bowBase = 0.04f * powf(8.0f, strClamp(s.speed, 0.0f, 1.0f));
-  // v1.72: CLOCK RATE no longer works as a volume knob (dynamics are
-  // VELOCITY's job): the string's level, which grows with the bow speed, is
-  // evened out (measured: 14 dB from left to right before)
-  s.speedLev = powf(s.bowBase / 0.113f, -0.76f);
+  // v1.73: the bow speed is the continuous dynamics again (a sequencer sends
+  // velocity per note only, no aftertouch: CLOCK RATE and its CV are the
+  // crescendo / diminuendo); the v1.72 level evening is undone
+  s.speedLev = 1.0f;
   s.swellK = M.swell > 0 ? 1.0f / (M.swell * STR_SR) : 1.0f;
   // the force is relative to the playable (Helmholtz) window, which moves
   // with the contact point and the bow speed like on a real instrument
