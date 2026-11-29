@@ -1321,9 +1321,15 @@ static inline void stringsControl(StringsEngine &s) {
         // shift alike (own speed +-15 %)
         static const float FAM_W[STR_FAMILIES] = { 1.0f, 1.08f, 1.2f, 1.35f };
         const float weight = FAM_W[fam < STR_FAMILIES ? fam : 0] * (solo ? 1.0f : 0.75f * v.glHum);
-        if (art == ART_PORTAMENTO) t1090 = (0.12f + 0.008f * iv) * weight;
+        // v1.75 interval law (research: glide rates grow with the interval --
+        // cello portamenti ~600-4500 Hz/s, sung glides 500-8000 Hz/s rising
+        // with interval size; transition time grows with the step but far
+        // less than the step): time ~ interval^0.6. A semitone glides in
+        // ~50 ms, a fourth ~100 ms, an octave ~215 ms (was 128 / 160 / 216)
+        const float ivr = powf(strClamp(iv, 0.5f, 24.0f) * (1.0f / 12.0f), 0.6f);
+        if (art == ART_PORTAMENTO) t1090 = fmaxf(0.03f, 0.216f * ivr) * weight;
         else if (iv <= 4.0f)       t1090 = 0.012f;
-        else                       t1090 = (0.045f + 0.004f * iv) * weight;
+        else                       t1090 = 0.095f * ivr * weight;
         if (art == ART_PORTAMENTO || iv > 4.0f) t1090 *= s.glideMul;
         v.slDip = (art == ART_PORTAMENTO || iv > 4.0f) ? (solo ? 0.11f : 0.07f) : 0.0f;   // lighter bow on an audible shift
       } else {
