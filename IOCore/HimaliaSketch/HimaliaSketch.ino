@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.75.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.76.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -801,26 +801,42 @@ void renderAudio() {
   // after ~2 s with room to spare, bring one back
   {
     static uint32_t calm = 0;
-    const uint32_t budget = (uint32_t)(F_CPU / samplerate);
+    static const uint32_t budget = (uint32_t)(F_CPU / samplerate);
+    static const float inv_budget = 1.0f / (float)(F_CPU / samplerate);
     const uint32_t load = isr_dt;
-    const float l = (float)isr_dt / (float)budget;            // for the diagnose output
+    const float l = (float)isr_dt * inv_budget;              // for the diagnose output (v1.76: no division per tick)
     diag_load = l > diag_load ? l : diag_load * 0.99996f;
     // v1.43: react to sustained load, not to the single busy tick of a new
     // note (phrase analysis runs then): > 3 hot ticks within ~32 ticks
     static uint16_t hot = 0;
-    // v1.58: more headroom (the module ran just too full): sustained load
-    // above 80 % or two overruns close together cost a player; a single
-    // busy tick of a new note does not. A player comes back after ~2 s
-    // below 60 %.
+    // v1.76: the guard learns. Before, it brought a player back after ~2 s
+    // of quiet sustain, the next note start (the busiest tick) then ran over
+    // -- a plop -- and the player was dropped again: a plop every few
+    // seconds "after a while". Now:
+    //  - a player only comes back after ~2 s below 60 % that included note
+    //    starts (the busy ticks were measured with this many players);
+    //  - an overload within 5 s of bringing one back sets a ceiling: no more
+    //    players than that for the next ~60 s.
+    static uint32_t since_add = 0xFFFFFFFFu, since_ceil = 0;
+    static uint8_t  ceil_v = STR_VOICES;
+    static uint32_t calm_edges = 0;
+    if(since_add != 0xFFFFFFFFu) since_add++;
+    if(ceil_v < STR_VOICES && ++since_ceil > (uint32_t)(60.0f * samplerate)){ ceil_v = STR_VOICES; since_ceil = 0; }
     if(load > budget * 8 / 10){
       hot += (load > budget) ? 64 : 32;
-      if(hot > 96){ if(strings.maxVoices > 1) strings.maxVoices--; hot = 0; }
-      calm = 0;
+      if(hot > 96){
+        if(since_add < (uint32_t)(5.0f * samplerate) && strings.maxVoices > 1){ ceil_v = strings.maxVoices - 1; since_ceil = 0; }
+        if(strings.maxVoices > 1) strings.maxVoices--;
+        hot = 0;
+      }
+      calm = 0; calm_edges = trig_edges;
     } else {
       if(hot) hot--;
       if(load < budget * 6 / 10){
-        if(++calm > 95000 && strings.maxVoices < STR_VOICES){ strings.maxVoices++; calm = 0; }
-      } else calm = 0;
+        if(++calm > 95000 && strings.maxVoices < ceil_v && trig_edges != calm_edges){
+          strings.maxVoices++; calm = 0; since_add = 0; calm_edges = trig_edges;
+        }
+      } else { calm = 0; calm_edges = trig_edges; }
     }
   }
 }

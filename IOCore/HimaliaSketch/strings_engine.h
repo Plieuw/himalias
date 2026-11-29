@@ -1980,7 +1980,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
         }
       }
     }
-    if (edge) { strVoiceConst(s, v); v.blk = (uint8_t)(i % STR_BLK); }   // v1.67: players do their block work in different ticks (no CPU spike when all start together)
+    if (edge) { strVoiceConst(s, v); v.blk = (uint8_t)((i >> 1) % STR_BLK); }   // v1.76: players sharing a tick (half rate: same parity) get different block ticks   // v1.67: players do their block work in different ticks (no CPU spike when all start together)
     if (v.velWin) {                                          // catch the velocity peak
       v.velWin = v.velWin > h ? (uint16_t)(v.velWin - h) : 0;
       const float vn = strClamp(s.velocity, 0.0f, 1.3f);
