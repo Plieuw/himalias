@@ -271,6 +271,7 @@ struct StrVoice {
   uint8_t revoice;                     // v1.68: control ticks left of a divisi part change (a finger change, no slide)
   float glHum;                         // v1.68: this player's own shift speed (0.85 ... 1.15)
   float dDel, dDelT, dMod, dblG, hum;  // delay (samples), its target, drift, fade, level
+  float dGG;                           // v1.70: the doubler's gain (hum x fade), control rate
   // v1.47 block processing (every STR_BLK samples) and the per-sample ramps
   uint8_t blk; bool bowingB, restingB;
   float outCur, outPrev, o2, o3;  // v1.48: last step outputs (half-rate players are interpolated)
@@ -551,7 +552,6 @@ struct StringsEngine {
   float vibHz, tremHz;            // current vibrato rate, tremolo cycle rate
   float dcx, dcy, level;
   float hpA[STR_FAMILIES];        // v1.59: radiation highpass per family (no attack plop)
-  float bodyX1[STR_FAMILIES + 1]; // v1.65: previous body input per family ([STR_FAMILIES] = the soloist)
   float hpS[STR_FAMILIES + 1][4]; // its states (x1, y1, x2, y2); [STR_FAMILIES] = the soloist
   uint8_t famUsed;                // bodies with players
   uint32_t rng;
@@ -772,7 +772,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.relRamp = 1.0f; v.glideK = 0.0005f; v.glideT = 0.01f * STR_SR; v.slFrom = v.slTo = v.len; v.slLog = 0.0f; v.slPos = 1e9f; v.slideAmt = 0.0f; v.slDip = 0.0f; v.dcLp = v.dcLp2 = 0.0f; v.dcK = 0.002f; v.pe = v.peT = 1.0f; v.vibIntent = 1.0f; v.vibGrow = 1.0f; v.vibGrowK = 1.0f / (1.4f * STR_SR); v.levComp = 1.0f; v.swK = 1.0f; v.velWin = 0; v.at = 0.0f; v.atSl = 1.0f; v.atVib = 1.0f; v.atLev = 1.0f; v.slBase = 1.0f; v.panOff = 0.0f; v.dynC = v.tiltC = v.vibC = v.bvC = 0.0f;
     for (int k = 0; k < STR_HIST; k++) v.hist[k] = 0.0f;
     v.revoice = 0; v.glHum = 0.85f + 0.3f * (0.5f + 0.5f * strRand(s));
-    v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f;
+    v.hw = 0; v.dbl = false; v.dblSrc = 0; v.semisNow = 0; v.dDel = v.dDelT = 400.0f; v.dMod = 0.0f; v.dblG = 0.0f; v.hum = 1.0f; v.dGG = 0.0f;
     v.outCur = v.outPrev = v.o2 = v.o3 = v.outHold = v.eqPrev = 0.0f; v.bend = v.bendRate = 0.0f; v.seatDel = 0;
     v.blk = 0; v.bowingB = v.restingB = false; v.Lcur = v.len; v.dL = 0.0f; v.bvCur = v.dBv = 0.0f; v.slB = 1.0f; v.betaB = 0.1f; v.rollB = 0.0f; v.liftB = 1.0f;
     v.relK = 1.0f / (0.18f * STR_SR); v.relN = 0; v.relStop = false; v.fingerOff = false; v.relHum = 0.0f;
@@ -854,7 +854,7 @@ static inline void stringsInit(StringsEngine &s) {
     s.hpA[f]  = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / STR_SR);
     s.hpAh[f] = 1.0f / (1.0f + 6.2832f * 0.5f * STR_FAMILY_LOW[f] / (0.5f * STR_SR));
   }
-  for (int f = 0; f <= STR_FAMILIES; f++) { for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f; s.bodyX1[f] = 0.0f; }
+  for (int f = 0; f <= STR_FAMILIES; f++) { for (int k = 0; k < 4; k++) s.hpS[f][k] = 0.0f; }
 }
 
 // phase delay (samples) of y += (x - y) * k at frequency f
@@ -1253,6 +1253,11 @@ static inline void stringsControl(StringsEngine &s) {
       // drift also bends the pitch a few cents (a player's intonation)
       v.dDelT = (0.003f + 0.011f * v.hTime) * M.tight * STR_SR;
       if (strRand(s) > 0.995f) v.dMod = 0.0010f * STR_SR * strRand(s);
+      // v1.70: its delay and fade move slowly: set here once per control
+      // tick, the same way as the desk partners (same speeds as before)
+      v.dDel = strClamp(v.dDel + (v.dDelT + v.dMod - v.dDel) * 0.0102f, 2.0f, (float)(STR_HIST - 4));
+      v.dblG += (1.0f - v.dblG) * 0.226f;
+      v.dGG = v.hum * v.dblG * 0.86f;                        // a copy adds up more than a free player
       if (strRand(s) > 0.9985f) { v.hDriftT = exp2f(0.13f * M.tight * strRand(s)); strHumanizeMean(s, 2); }
       v.hDrift += (v.hDriftT - v.hDrift) * 0.004f;
       v.hNote  += (v.hNoteT - v.hNote) * 0.2f;
@@ -2229,12 +2234,7 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
     StrVoice &v = s.v[i];
     if (!v.dbl) continue;
     const StrVoice &src = s.v[v.dblSrc];
-    v.dDel += (v.dDelT + v.dMod - v.dDel) * 0.00008f;       // slow: the drift bends the pitch only slightly
-    float d = v.dDel;
-    if (d < 2.0f) d = 2.0f;
-    if (d > (float)(STR_HIST - 4)) d = (float)(STR_HIST - 4);
-    v.dblG += (1.0f - v.dblG) * 0.002f;                      // fades in when it takes over
-    const float x = strRead(src.hist, STR_HIST - 1, src.hw, d) * v.hum * v.dblG * 0.86f;   // a copy adds up more than a free player
+    const float x = strRead(src.hist, STR_HIST - 1, src.hw, v.dDel) * v.dGG;   // v1.70: delay / level set at control rate
     famBus[v.family] += x; sideBus[v.family] += x * v.panOff;
   }
 
