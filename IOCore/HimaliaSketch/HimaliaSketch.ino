@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.73.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.74.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -893,11 +893,39 @@ void loop() {
     if(c > 1.25f) c = 1.25f;
     static float cs = 0.0f;
     cs += (c - cs) * (c > cs ? 0.8f : 0.3f);             // v1.34.1: follow a rising CV at once (velocity)
+    // v1.74: what kind of CV is it? A sequencer's velocity jumps at the
+    // notes and then stands still; an envelope or LFO keeps moving. Measured
+    // as the share of 2 ms steps in which the CV moves (over ~0.3 s):
+    //  - stepping (velocity per note): the bow speed is taken at the note
+    //    start and held for that note (the next note's step no longer
+    //    changes the note still sounding), no aftertouch from it;
+    //  - moving (envelope / LFO): continuous expression -- the bow speed
+    //    follows it during the note (swells) and it works as aftertouch.
+    // (a jump is a step, not movement: the 2 ms right after one do not count)
+    static float mv_share = 0.0f, mv_hist[10] = {0}, mv_prev = 0.0f;
+    static uint32_t mv_ms = 0, mv_jump = 0;
+    static uint8_t mv_i = 0;
+    static bool cv_moving = false;
+    if(now_ms - mv_ms >= 2){
+      mv_ms = now_ms;
+      if(fabsf(cs - mv_prev) > 0.02f) mv_jump = now_ms;   // a step
+      mv_prev = cs;
+      const float old = mv_hist[mv_i]; mv_hist[mv_i] = cs; mv_i = (uint8_t)((mv_i + 1) % 10);   // 20 ms ago
+      const bool moved = fabsf(cs - old) > 0.002f && now_ms - mv_jump > 26;
+      mv_share += ((moved ? 1.0f : 0.0f) - mv_share) * 0.0067f;   // ~0.3 s
+      cv_moving = cv_moving ? (mv_share > 0.10f) : (mv_share > 0.35f);
+    }
+    strings.atOn = cv_moving;
     if(gate_in_use){
       // v1.36: 0 V ~ -24 dB (pp), 5 V ~ -5 dB, top ~ +2 dB against no cable
       // (measured on the model); velocity also colours tone, accent, vibrato
       strings.velocity = 0.05f + 0.96f * cs;             // sampled per note by the engine
-      strings.speedCV  = 0.40f + 0.64f * cs;             // pp ... ff bow, never silent
+      static uint32_t vs_edges = 0, vs_ms = 0;
+      static float vs_hold = 1.0f, vs_peak = 0.0f;
+      if(trig_edges != vs_edges){ vs_edges = trig_edges; vs_ms = now_ms; vs_peak = 0.0f; }
+      if(now_ms - vs_ms < 25){ if(cs > vs_peak) vs_peak = cs; vs_hold = vs_peak; }   // the note's own velocity window
+      const float sp = cv_moving ? cs : vs_hold;
+      strings.speedCV  = 0.40f + 0.64f * sp;             // pp ... ff bow, never silent
       strings_cv_bow  = false;
     } else {
       strings.velocity = cs;

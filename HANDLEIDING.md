@@ -31,7 +31,7 @@ Een CV telt op bij de knopstand. Uitzondering: SPREAD. Daar tellen knop en CV in
 ### Linker kolom: ingangen (van boven naar onder)
 | Jack | Origineel | Functie | CV |
 |---|---|---|---|
-| **VELOCITY** | CV IN RATE | Hoe hard de noot is: het niveau bij de aanzet. Tijdens de noot werkt het als aftertouch. Vanaf ~40 Hz wordt het strijkstok-FM. | 0–5 of 0–10 V (automatisch) |
+| **VELOCITY** | CV IN RATE | Herkent zelf wat je erin stopt. **Velocity van een sequencer** (springt per noot, staat dan stil): de sterkte per noot, vastgehouden voor die noot. **Envelope of LFO** (blijft bewegen): doorlopende expressie, de stok volgt hem tijdens de noot (swells) en het werkt als aftertouch. Vanaf ~40 Hz wordt het strijkstok-FM. | 0–5 of 0–10 V (automatisch) |
 | **GATE** | SAMPLE TRIGGER IN | Streek, pluk of slag. De gatelengte bepaalt de articulatie. Een puls korter dan 8 ms is een aanslag zonder lengte. | gate |
 | **1V/OCT** | CV IN SAMPLE TUNE | Toonhoogte, met quantizer (§5). Vanaf ~40 Hz wordt het pitch-FM. | 1 V/oct |
 | **ZONE** | CV IN 16x A&B | Speelzone | 1 V = 10 % |

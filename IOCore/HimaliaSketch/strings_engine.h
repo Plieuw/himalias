@@ -552,6 +552,7 @@ struct StringsEngine {
   float vibHz, tremHz;            // current vibrato rate, tremolo cycle rate
   float dcx, dcy, level;
   float speedLev;                 // v1.72: level evening for the bow speed
+  bool  atOn;                     // v1.74: the VELOCITY CV moves (envelope / LFO): aftertouch on
   float hpA[STR_FAMILIES];        // v1.59: radiation highpass per family (no attack plop)
   float hpS[STR_FAMILIES + 1][4]; // its states (x1, y1, x2, y2); [STR_FAMILIES] = the soloist
   uint8_t famUsed;                // bodies with players
@@ -783,7 +784,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.family = FAM_VIOLIN;
     v.active = (i == 0); v.gate = false; v.pluck = false;
   }
-  s.rootHz = 220.0f; s.speed = 0.5f; s.pressure = 0.5f; s.beta = 0.12f; s.speedCV = 1.0f; s.bowBase = 0.113f; s.speedLev = 1.0f; s.swellK = 1.0f;
+  s.rootHz = 220.0f; s.speed = 0.5f; s.pressure = 0.5f; s.beta = 0.12f; s.speedCV = 1.0f; s.bowBase = 0.113f; s.speedLev = 1.0f; s.atOn = true; s.swellK = 1.0f;
   s.pizz = false; s.vibrato = true; s.tremolo = false; s.mute = false; s.artic = ART_LEGATO;
   for (int f = 0; f < STR_FAMILIES; f++) { s.famLp[f] = 0; s.famLpLead[f] = 0; s.famLpK[f] = 0.5f; s.famLpKh[f] = 0.75f; s.fAcc[f] = s.sAcc[f] = 0.0f; }
   s.dLp = s.dLc = s.dRp = s.dRc = 0.0f; s.fph = 0;
@@ -1347,7 +1348,7 @@ static inline void stringsControl(StringsEngine &s) {
     // lighter and calmer. Without CV the level never moves, so nothing changes
     {
       // only after the velocity is caught, with a small dead band against CV noise
-      float d = (v.gate && !v.velWin) ? s.velocity - v.vel : 0.0f;
+      float d = (v.gate && !v.velWin && s.atOn) ? s.velocity - v.vel : 0.0f;   // v1.74: not from a stepping sequencer CV
       d = d > 0.04f ? d - 0.04f : (d < -0.04f ? d + 0.04f : 0.0f);
       d = strClamp(d, -0.8f, 0.8f);
       v.at += (d - v.at) * 0.3f;
