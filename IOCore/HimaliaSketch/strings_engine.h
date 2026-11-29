@@ -551,6 +551,7 @@ struct StringsEngine {
   uint8_t  barPulses;             // v1.34: heavy-beat spacing in pulses (0 = unknown)
   float vibHz, tremHz;            // current vibrato rate, tremolo cycle rate
   float dcx, dcy, level;
+  float speedLev;                 // v1.72: level evening for the bow speed
   float hpA[STR_FAMILIES];        // v1.59: radiation highpass per family (no attack plop)
   float hpS[STR_FAMILIES + 1][4]; // its states (x1, y1, x2, y2); [STR_FAMILIES] = the soloist
   uint8_t famUsed;                // bodies with players
@@ -666,9 +667,9 @@ static const int8_t STR_POOL_MIN[VOI_COUNT][8] = {
 // starts or at control rate, computed once there (same result, less work)
 static inline void strVoiceConst(const StringsEngine &s, StrVoice &v) {
   const StrArticDef &A = STR_ARTIC[s.articEff < ART_COUNT ? s.articEff : (uint8_t)ART_LEGATO];
-  v.dynC  = v.gain * v.bowGain * STR_VEL_LEV(v.vel) * v.levComp * v.atLev;
+  v.dynC  = v.gain * v.bowGain * STR_VEL_LEV(v.vel) * v.levComp * v.atLev * s.speedLev;
   v.tiltC = 0.65f * (v.vel - 0.7f) + 0.25f * (v.bowMul - 1.0f);
-  v.vibC  = v.vibDepth * (0.6f + 0.4f * s.speed) * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.25f))
+  v.vibC  = v.vibDepth * 0.8f * (0.55f + 0.45f * strClamp(v.vel, 0.0f, 1.25f))   // v1.72: not from the bow speed any more
           * (0.85f + 0.15f * s.pressure) * v.vibIntent * v.atVib;
   v.bvC   = s.bowBase * s.speedCV * A.speed * v.speedScale * v.bowMul;
 }
@@ -782,7 +783,7 @@ static inline void stringsInit(StringsEngine &s) {
     v.family = FAM_VIOLIN;
     v.active = (i == 0); v.gate = false; v.pluck = false;
   }
-  s.rootHz = 220.0f; s.speed = 0.5f; s.pressure = 0.5f; s.beta = 0.12f; s.speedCV = 1.0f; s.bowBase = 0.113f; s.swellK = 1.0f;
+  s.rootHz = 220.0f; s.speed = 0.5f; s.pressure = 0.5f; s.beta = 0.12f; s.speedCV = 1.0f; s.bowBase = 0.113f; s.speedLev = 1.0f; s.swellK = 1.0f;
   s.pizz = false; s.vibrato = true; s.tremolo = false; s.mute = false; s.artic = ART_LEGATO;
   for (int f = 0; f < STR_FAMILIES; f++) { s.famLp[f] = 0; s.famLpLead[f] = 0; s.famLpK[f] = 0.5f; s.famLpKh[f] = 0.75f; s.fAcc[f] = s.sAcc[f] = 0.0f; }
   s.dLp = s.dLc = s.dRp = s.dRc = 0.0f; s.fph = 0;
@@ -1085,8 +1086,8 @@ static inline uint8_t strArticResolve(const StringsEngine &s) {
     if (c == 1 && sb > 0) c = 2; else if (c == 1 && sb < 0) c = 0;
   }
   if (s.artic >= ART_COUNT) return STR_ART_BY_LEN[0][c];                  // AUTO
-  if (!s.articLocked && s.artic >= ART_DETACHE && s.artic <= ART_SPICCATO)
-    return STR_ART_BY_LEN[1 + s.artic - ART_DETACHE][c];
+  // v1.72: only AUTO follows the gate length; a stroke chosen on the knob
+  // (or the CV) stays exactly that stroke
   return s.artic;
 }
 
@@ -1162,6 +1163,10 @@ static inline void stringsControl(StringsEngine &s) {
   // the CLOCK RATE knob: bow speed on a log scale like real bow speeds,
   // ~9 cm/s (fully left) ... ~25 cm/s (centre) ... ~70 cm/s (fully right)
   s.bowBase = 0.04f * powf(8.0f, strClamp(s.speed, 0.0f, 1.0f));
+  // v1.72: CLOCK RATE no longer works as a volume knob (dynamics are
+  // VELOCITY's job): the string's level, which grows with the bow speed, is
+  // evened out (measured: 14 dB from left to right before)
+  s.speedLev = powf(s.bowBase / 0.113f, -0.76f);
   s.swellK = M.swell > 0 ? 1.0f / (M.swell * STR_SR) : 1.0f;
   // the force is relative to the playable (Helmholtz) window, which moves
   // with the contact point and the bow speed like on a real instrument

@@ -103,7 +103,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "1.71.0-strings-beta"
+#define HIMALIA_FW_VERSION "1.72.0-strings-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -950,24 +950,27 @@ void loop() {
   strings.rootHz = hz;
 
   // ---- articulation: SQUARES MAIN TUNE knob + CV (12 steps, CV can sequence them)
-  //      v1.69 order, long to short: AUTO (the gate length decides), legato,
-  //      portamento, the long tone colours (sul tasto, flageolet, sul
-  //      ponticello), the strokes from long to short (detache, martele,
-  //      staccato, spiccato), then the struck and plucked ones at the end
-  //      (col legno, pizzicato)
+  //      v1.72 order, long to short: AUTO (the gate length decides), legato,
+  //      portamento, flageolet, the strokes from long to short (detache,
+  //      martele, staccato, spiccato), then the struck and plucked ones at
+  //      the end (col legno, pizzicato). Sul tasto / sul ponticello are no
+  //      longer here: ZONE (SAMPLE SELECT) is the contact point. Only AUTO
+  //      follows the gate length; a chosen stroke stays that stroke.
   uint16_t art_poti = adc51.val0[3];
   uint16_t art_jack = adc51.val1[1];
   // knob picks the articulation, the CV adds 1 V per articulation step (so a
   // sequencer can step through them); 0 V / unpatched = the knob's choice
   static uint16_t art_state = 0;
-  int art = (int)selectHyst(art_poti, 150, 3900, ART_KNOB_STEPS - 1, art_state);
+  static const uint8_t ART_ORDER[] = {
+    ART_AUTO, ART_LEGATO, ART_PORTAMENTO, ART_FLAGEOLET,
+    ART_DETACHE, ART_MARTELE, ART_STACCATO, ART_SPICCATO, ART_COL_LEGNO, ART_PIZZICATO };
+  const int ART_N = (int)sizeof(ART_ORDER);
+  int art = (int)selectHyst(art_poti, 150, 3900, ART_N - 1, art_state);
+  if(art > ART_N - 1){ art = ART_N - 1; art_state = art; }
   const bool art_cv = art_jack < 4000;                            // normalled jack reads above 4000
   if(art_cv) art += (int)lroundf(cvVolts(art_jack));
   if(art < 0) art = 0;
-  if(art > ART_KNOB_STEPS - 1) art = ART_KNOB_STEPS - 1;
-  static const uint8_t ART_ORDER[ART_KNOB_STEPS] = {
-    ART_AUTO, ART_LEGATO, ART_PORTAMENTO, ART_TASTO, ART_FLAGEOLET, ART_PONTICELLO,
-    ART_DETACHE, ART_MARTELE, ART_STACCATO, ART_SPICCATO, ART_COL_LEGNO, ART_PIZZICATO };
+  if(art > ART_N - 1) art = ART_N - 1;
   strings.artic = ART_ORDER[art];
   strings.articLocked = art_cv;                                   // an explicit CV wins over the gate length
 

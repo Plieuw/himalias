@@ -44,14 +44,14 @@ Bovenaan zit **de strijkstok**, in het midden **de toon** en onderaan **de keuze
 
 | Knop | Origineel | Functie |
 |---|---|---|
-| **BOW SPEED** | CLOCK RATE | Strijksnelheid, ~9 … 25 … 70 cm/s. Hoort bij de VELOCITY-jack. |
+| **BOW SPEED** | CLOCK RATE | Strijksnelheid, ~9 … 25 … 70 cm/s: hoe vaak de stok wisselt op lange noten, het tempo van de tremolo. Geen volumeknop meer: de dynamiek doet VELOCITY. |
 | **GATE**-knop + LED | MANUAL TRIGGER | Handmatige gate. De LED toont de noot zoals de speler hem speelt; korte streken flitsen alleen. |
 | **PITCH** | SAMPLE TUNE | Toonhoogte over het echte bereik van het instrument. Hoort bij de 1V/OCT-jack. |
 | **ZONE** | SAMPLE SELECT | Links bij de toets (zacht, donker), in het midden normaal, rechts bij de kam (luid, helder). |
 | **MODEL** | RATCHET | Stijl + instrument, 24 standen (§3). |
 | **MUTE** | A/B (sample) | Con sordino (demper). |
 | **SPREAD** | SPREAD SQUARES TUNE | Bij een ensemble de layout, per sectie alleen wat past: **violen** unisono, octaven, groot, klein, divisi groot, divisi klein · **altviolen / cello's** unisono, octaven, kwinten, divisi groot, divisi klein · **lage strijkers** unisono, octaven, kwinten, groot, klein · **tutti** unisono, octaven, groot, klein, divisi groot, divisi klein, cluster. Bij een solist de expressie: links neutraal, rechts zeer expressief. |
-| **ARTIC** | SQUARES MAIN TUNE | Van lang naar kort: AUTO, legato, portamento, sul tasto, flageolet, sul ponticello, détaché, martelé, staccato, spiccato, col legno, pizzicato. |
+| **ARTIC** | SQUARES MAIN TUNE | Van lang naar kort: AUTO, legato, portamento, flageolet, détaché, martelé, staccato, spiccato, col legno, pizzicato. Alleen AUTO volgt de gatelengte; een gekozen streek blijft die streek. Sul tasto / sul ponticello: met ZONE (links / rechts). |
 
 ### Rechter kolom: uitgangen en knoppen (van boven naar onder)
 | Jack / knop | Origineel | Functie |
@@ -60,7 +60,7 @@ Bovenaan zit **de strijkstok**, in het midden **de toon** en onderaan **de keuze
 | **DIVISI** | noise-kant DAC OUT | Stereo **rechts**, ±4,98 V |
 | **TREM** | BIT | Tremolo aan/uit |
 | **STRINGS** | SAMPLE OUT | Stereo **links**, ±4,98 V. Voor mono gebruik je deze. |
-| **VIB** | SQUARES FILTER | Vibrato of senza vibrato |
+| **VIB** | SQUARES FILTER | Vibrato aan of uit. Velocity, aftertouch en de frase bepalen alleen hoe diep, en alleen als hij aan staat. |
 | **ENV** | 6x SQUARES OUT | **Envelope-CV van het ensemble**: 0 V = stil, maximaal = luid spelen. Stuur er een VCA, filter of effect mee aan met de frasering. |
 | *NOISE, COMP* | – | Analoge ruissectie (hardware) |
 

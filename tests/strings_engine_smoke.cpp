@@ -191,7 +191,7 @@ int main() {
       if (!render(true, 12000, x)) { std::printf("FAIL artic %d: not finite\n", art); ++fails; continue; }
       const double r = rms(x, 0, 12000);
       const float p = peak(x);
-      const double minRms = STR_ARTIC[art].mode == MODE_STRIKE ? 0.005 : 0.01;
+      const double minRms = (STR_ARTIC[art].mode == MODE_STRIKE || STR_ARTIC[art].stroke > 0.0f) ? 0.005 : 0.01;   // v1.72: a chosen short stroke stays short on a long gate
       if (r < minRms || p > 1.0f) { std::printf("FAIL artic %d ins %d: rms %.3f peak %.3f\n", art, ins, r, p); ++fails; }
     }
   }
@@ -374,7 +374,7 @@ int main() {
       { 0.10f, 0.95f, ART_AUTO,     false, ART_LEGATO,   "AUTO fast tied run -> legato (slurred)" },
       { 0.10f, 0.60f, ART_AUTO,     false, ART_SPICCATO, "AUTO very fast -> sautille / spiccato" },
       { 0.50f, 0.98f, ART_MARTELE,  false, ART_MARTELE,  "martele long stays martele" },
-      { 0.50f, 0.36f, ART_MARTELE,  false, ART_STACCATO, "martele short -> staccato" },
+      { 0.50f, 0.36f, ART_MARTELE,  false, ART_MARTELE,  "v1.72: martele short stays martele (only AUTO follows the gate)" },
       { 0.50f, 0.36f, ART_DETACHE,  true,  ART_DETACHE,  "ARTIC CV patched: no gate articulation" },
       { 0.50f, 0.36f, ART_TASTO,    false, ART_TASTO,    "tone colour stays" },
     };
