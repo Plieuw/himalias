@@ -60,13 +60,16 @@ static inline float strKn(float k, int h) {
 #endif
 #define STR_AIR_DEFAULT 0.28f   // listener perspective: restrained upper-air layer
 #ifndef STR_OUT_GAIN
-#define STR_OUT_GAIN 0.62f      // normal playing peaks ~1.5 ... 3.7 V, firm ~2.5 ... 4.5 V
+#define STR_OUT_GAIN 0.50f      // v1.77: was 0.62 -- full velocity drove the safety net 4-7 dB
+#endif
+#ifndef STR_COMP_THR
+#define STR_COMP_THR 0.45f      // v1.77 bus compressor: 2:1 above 2.25 V (slow, linked L/R)
 #endif
 #ifndef STR_DYN_COMP
 #define STR_DYN_COMP 0.40f      // dynamic curve: above normal the level grows with exponent 0.6
 #endif
 #ifndef STR_LIM_CEIL
-#define STR_LIM_CEIL 0.996f     // safety net only: max +-4.98 V (DAC code 4029 of 4095), never clips
+#define STR_LIM_CEIL 0.94f      // v1.77 safety net: max +-4.7 V (was 4.98 V; margin for output-stage tolerance), never clips
 #endif
 #define STR_LIM_LOOK 64         // look-ahead (samples, 1.3 ms); never clips, only moves the gain
 #define STR_SYM_STRINGS 5       // sympathetic resonance: up to 5 open strings (5-string bass)
@@ -472,6 +475,7 @@ struct StringsEngine {
   float expr;                     // expression depth: 0 neutral, 1 natural, 2 very expressive
   float glideMul;                 // playing character: shift / portamento time
   struct Lim { float d[STR_LIM_LOOK]; float pk, g; uint8_t w, hold; } lim[2];   // safety net
+  float cEnv, cG;                 // v1.77 bus compressor (envelope, gain)
   float tuneRatio;                // how far the pitch CV sits from A = 440 (the open strings follow)
   // control (written from loop)
   float rootHz;
@@ -792,6 +796,7 @@ static inline void stringsInit(StringsEngine &s) {
   for (int f = 0; f < STR_FAMILIES; f++) { s.famPan[f] = 0.0f; s.sideLp[f] = 0.0f; s.pkX1[f] = s.pkX2[f] = s.pkY1[f] = s.pkY2[f] = 0.0f; }
   s.leadPan = 0.0f;
   for (int k = 0; k < 2; k++) { for (int n = 0; n < STR_LIM_LOOK; n++) s.lim[k].d[n] = 0.0f; s.lim[k].pk = 0.0f; s.lim[k].g = 1.0f; s.lim[k].w = 0; s.lim[k].hold = 0; }
+  s.cEnv = 0.0f; s.cG = 1.0f;
   {
     StrBrain &b = s.brain;
     b.prevSemis = 0.0f; b.ioiAvg = 0.6f; b.onNow = b.offNow = 0; b.haveOff = false;
@@ -2362,15 +2367,27 @@ static inline float stringsTick(StringsEngine &s, bool gate) {
   outL *= s.level * s.xf;
   outR *= s.level * s.xf;
 
-  // right (DIVISI OUT jack): DC blocking, the same safety net as the left
+  // DC blocking per jack (right = DIVISI OUT, left = SAMPLE OUT)
   s.dc2y = outR - s.dc2x + 0.9995f * s.dc2y;
   s.dc2x = outR;
-  s.outDivisi = strLimit(s.lim[1], s.dc2y * STR_OUT_GAIN);
-
-  // left (SAMPLE OUT jack)
   s.dcy = outL - s.dcx + 0.9995f * s.dcy;
   s.dcx = outL;
-  return strLimit(s.lim[0], s.dcy * STR_OUT_GAIN);
+  float yL = s.dcy * STR_OUT_GAIN, yR = s.dc2y * STR_OUT_GAIN;
+
+  // v1.77 bus compressor, linked L/R: a slow 2:1 above 2.25 V so loud
+  // passages stay inside the outputs and the look-ahead safety net below
+  // hardly ever has to act (it pumped 4-7 dB at full velocity before).
+  // Peak envelope: ~0.2 ms attack, ~400 ms release (ripple < 2 % at 55 Hz);
+  // the gain is worked out every 2nd sample (one division + one sqrt).
+  {
+    const float aL = yL < 0 ? -yL : yL, aR = yR < 0 ? -yR : yR;
+    const float a = aL > aR ? aL : aR;
+    s.cEnv += (a - s.cEnv) * (a > s.cEnv ? 0.10f : 0.00005f);
+    if ((s.now & 1) == 0) s.cG = s.cEnv > STR_COMP_THR ? sqrtf(STR_COMP_THR / s.cEnv) : 1.0f;
+    yL *= s.cG; yR *= s.cG;
+  }
+  s.outDivisi = strLimit(s.lim[1], yR);
+  return strLimit(s.lim[0], yL);
 }
 
 // clear all string and body states (instrument change)

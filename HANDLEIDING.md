@@ -57,9 +57,9 @@ Bovenaan zit **de strijkstok**, in het midden **de toon** en onderaan **de keuze
 | Jack / knop | Origineel | Functie |
 |---|---|---|
 | **DIV TRIG** | DIGITAL NOISE OUT | 5 ms op elke zware tel, 25 ms aan het eind van een frase |
-| **DIVISI** | noise-kant DAC OUT | Stereo **rechts**, ±4,98 V |
+| **DIVISI** | noise-kant DAC OUT | Stereo **rechts**, max ±4,7 V |
 | **TREM** | BIT | Tremolo aan/uit |
-| **STRINGS** | SAMPLE OUT | Stereo **links**, ±4,98 V. Voor mono gebruik je deze. |
+| **STRINGS** | SAMPLE OUT | Stereo **links**, max ±4,7 V. Voor mono gebruik je deze. |
 | **VIB** | SQUARES FILTER | Vibrato aan of uit. Velocity, strijksnelheid en de frase bepalen alleen hoe diep, en alleen als hij aan staat. |
 | **ENV** | 6x SQUARES OUT | **Envelope-CV van het ensemble**: 0 V = stil, maximaal = luid spelen. Stuur er een VCA, filter of effect mee aan met de frasering. |
 | *NOISE, COMP* | – | Analoge ruissectie (hardware) |
