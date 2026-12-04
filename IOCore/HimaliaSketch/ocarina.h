@@ -71,14 +71,13 @@ struct OcVoice {
   bool  gate_eff;
 };
 
-struct OcReverb {
-  // 6 combs + 2 allpasses (Freeverb proportions, 47.6 kHz)
-  float c0[1682], c1[1746], c2[1610], c3[1536], c4[1283], c5[1379];
-  float ap0[600], ap1[476];
-  uint32_t i[8];
-  float lp[6];
-  float wet, wet_target;
-};
+#include "consolefx.h"
+
+// console reverb per model (A/B button on the sample side: on / off)
+//   soprano GameCube open, alto SNES long echo, bass Wii dark hall,
+//   double GameCube hall, triple Wii sky temple, consort SNES short echo,
+//   duet Wii dark medium
+static const uint8_t OC_FX_OF_MODEL[OC_MODELS] = { 2, 0, 4, 3, 5, 1, 6 };
 
 struct Ocarina {
   // ---- controls (written in loop)
@@ -98,7 +97,7 @@ struct Ocarina {
   uint32_t rng;
   float    bias;                // labium offset (even harmonics)
   float    direct;              // jet sound straight from the window
-  OcReverb rv;
+  ConsoleFx rv;
 };
 
 // ------------------------------------------------------------------ helpers
@@ -144,18 +143,8 @@ static void ocInit(Ocarina &o) {
   o.chamber = 0; o.tongue_seen = 0; o.rng = 0x2545F491u; o.bias = 0.1f; o.direct = 0.0f;
   for (int i = 0; i < OC_VOICES; i++) ocVoiceInit(o.v[i]);
   o.v[1].vib_inc = 5.0f / OC_SR; o.v[2].vib_inc = 5.5f / OC_SR;
-  OcReverb &r = o.rv;
-  for (unsigned i = 0; i < sizeof(r.c0) / 4; i++) r.c0[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.c1) / 4; i++) r.c1[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.c2) / 4; i++) r.c2[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.c3) / 4; i++) r.c3[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.c4) / 4; i++) r.c4[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.c5) / 4; i++) r.c5[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.ap0) / 4; i++) r.ap0[i] = 0;
-  for (unsigned i = 0; i < sizeof(r.ap1) / 4; i++) r.ap1[i] = 0;
-  for (int i = 0; i < 8; i++) r.i[i] = 0;
-  for (int i = 0; i < 6; i++) r.lp[i] = 0;
-  r.wet = 0; r.wet_target = 0;
+  fxInit(o.rv);
+  fxLoad(o.rv, OC_FX_OF_MODEL[OC_ALTO]);
 }
 
 // ------------------------------------------------------------------ control (loop)
@@ -196,7 +185,7 @@ static void ocControl(Ocarina &o) {
   const float tb = o.timbre;
   o.bias = 0.05f + 0.45f * tb;            // labium offset: 2nd harmonic
   o.direct = 0.10f * tb * tb;             // jet edge tone from the window
-  o.rv.wet_target = o.reverb ? 0.32f : 0.0f;
+  o.rv.wet_target = o.reverb ? 0.55f : 0.0f;
   const float m = o.midi;
   const bool g = o.gate;
   switch (o.model) {
@@ -318,29 +307,6 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
   return (p + o.direct * v.hp_y + air) * v.level;
 }
 
-static inline float ocReverbTick(OcReverb &r, float x) {
-  r.wet += (r.wet_target - r.wet) * 0.0005f;
-  if (r.wet < 0.0005f && r.wet_target == 0.0f) return 0.0f;   // off: no CPU
-  float *c[6] = { r.c0, r.c1, r.c2, r.c3, r.c4, r.c5 };
-  static const uint32_t L[6] = { 1682, 1746, 1610, 1536, 1283, 1379 };
-  const float in = x * 0.12f;
-  float s = 0;
-  for (int k = 0; k < 6; k++) {
-    const float y = c[k][r.i[k]];
-    r.lp[k] = y + (r.lp[k] - y) * 0.35f;              // damping
-    c[k][r.i[k]] = in + r.lp[k] * 0.88f;              // long, soft room
-    if (++r.i[k] >= L[k]) r.i[k] = 0;
-    s += y;
-  }
-  float y = r.ap0[r.i[6]];
-  r.ap0[r.i[6]] = s + y * 0.5f; s = y - s * 0.5f;     // allpass 1
-  if (++r.i[6] >= 600) r.i[6] = 0;
-  y = r.ap1[r.i[7]];
-  r.ap1[r.i[7]] = s + y * 0.5f; s = y - s * 0.5f;     // allpass 2
-  if (++r.i[7] >= 476) r.i[7] = 0;
-  return s * r.wet;
-}
-
 static inline float ocTick(Ocarina &o) {
   if (o.tongue != o.tongue_seen) {                    // tongued note
     o.tongue_seen = o.tongue;
@@ -352,7 +318,7 @@ static inline float ocTick(Ocarina &o) {
   const int nv = (o.model <= OC_BASS) ? 1 : 3;
   for (int i = 0; i < nv; i++) out += ocVoiceTick(o, o.v[i], i == 0 ? n : ocNoise(o), cm);
   out *= 1.2f;
-  out += ocReverbTick(o.rv, out);
+  out += fxTick(o.rv, out, OC_SR);
   if (out > 1.5f) out = 1.5f;
   if (out < -1.5f) out = -1.5f;
   return out - out * out * out * (1.0f / 6.75f);       // soft clip, +-1 at +-1.5
@@ -372,4 +338,6 @@ static inline void ocClear(Ocarina &o) {          // model change
     for (int k = 0; k < OC_JET_MAX; k++) v.jet[k] = 0;
   }
   o.chamber = 0;
+  const int m = o.model;
+  fxLoad(o.rv, OC_FX_OF_MODEL[(m >= 0 && m < OC_MODELS) ? m : OC_ALTO]);
 }

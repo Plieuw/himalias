@@ -3,8 +3,8 @@
 Branch: `himalia-ocarina-beta` (schoon vanaf `main`). `main` blijft de
 resonator-lijn, `himalia-strings-beta` de strijkers.
 
-Firmware: `firmware/Himalia_ocarina_v0.2.0-beta.uf2` (door CI gebouwd, ook bij
-de release `ocarina-v0.2.0-beta`). Flashen zoals altijd: dubbel op reset, het
+Firmware: `firmware/Himalia_ocarina_v0.3.0-beta.uf2` (door CI gebouwd, ook bij
+de release `ocarina-v0.3.0-beta`). Flashen zoals altijd: dubbel op reset, het
 .uf2-bestand op de USB-schijf `Himalia` zetten.
 
 ## Idee
@@ -34,7 +34,7 @@ In melodiemodus speelt hij zijn **eigen deuntjes** (zie onder).
 | CV IN RATE jack | adem- / velocity-CV, 0 ... +10 V = zacht ... vol (0 V is zacht, niet stil). Niet ingeplugd = alleen de knop |
 | TRIGGER in / knop | gate: blazen zolang hij hoog is, elke nieuwe gate wordt getongd. Toonhoogte veranderen terwijl de gate hoog blijft = legato (gebonden) |
 | BIT schakelaar | **melodiemodus**: de ocarina speelt zijn eigen deuntjes op de trigger-klok; SAMPLE TUNE kiest dan de toonsoort (grondtoon) |
-| A/B knop (sample-kant) | A = droog, B = "tempel"-galm (lange, zachte ruimte) |
+| A/B knop (sample-kant) | A = droog, B = console-galm; welke galm hangt aan het model (zie onder) |
 | SPREAD knop + CV | melodie: links = vast deuntje (herhaalt elke 32 stappen), rechts = steeds nieuw |
 | A/B knop (squares-kant) | toonladder: A = ocarina-5-toons (1 b3 5 6), B = majeur |
 | SQUARES MAIN TUNE + CV | grondtoon van de 6 squares / CV-uit (zoals op `main`) |
@@ -57,6 +57,36 @@ In melodiemodus speelt hij zijn **eigen deuntjes** (zie onder).
 
 **v0.2: alles klinkt een octaaf hoger dan de echte instrumenten** (instelbaar met `OC_SHIFT` in `ocarina.h`, 0 = echte hoogte). De bereiken zijn verder die van de gangbare 12-gaats C-ocarina's (drie halve tonen
 subgaten onder de C) en de meerkamer-indeling (Aziatisch systeem).
+
+## Console-galmen (v0.3)
+
+Elk model heeft vast zijn eigen galm; A/B (sample-kant) zet hem aan of uit.
+Alle drie draaien op 32 kHz, net als de consoles, dus de galm heeft hun
+bandbreedte en een beetje van hun korrel.
+
+| model | galm | sfeer |
+|---|---|---|
+| sopraan | GameCube, open | luchtig en helder, zeewind ("Wind Waker") |
+| alt | SNES-echo, lang (80 ms) | kerker-echo ("A Link to the Past") |
+| bas | Wii, donkere hal | groot en donker ("Twilight Princess") |
+| dubbel | GameCube, hal | eilandhal, iets langer |
+| triple | Wii, hemeltempel | groot en luchtig ("Skyward Sword") |
+| consort | SNES-echo, kort (48 ms) | kamer-echo |
+| duet | Wii, donker middel | |
+
+- **SNES**: emulatie van de echo-eenheid van de S-DSP zoals gedocumenteerd
+  (SNESdev wiki, SnesLab): echobuffer van EDL × 16 ms, 8-taps FIR (FIR0 op het
+  oudste sample, 16-bit som, geclipt), terugkoppeling EFB, echovolume EVOL,
+  15-bit buffer. De herhalingen worden steeds donkerder door het FIR-laagdoorlaatfilter.
+- **GameCube**: galm in de stijl van de GameCube-SDK-galmen: pre-delay, vroege
+  reflecties, 4 gedempte kamfilters, 2 allpasses.
+- **Wii**: rijkere, licht gemoduleerde galm: diffusie + een 4-lijns feedback
+  delay network.
+
+Er zit geen code of data van Nintendo in: de presets (vertraging,
+terugkoppeling, FIR, nagalmtijd, demping) zijn eigen waarden, op het gevoel
+van die games afgesteld. Gemeten nagalm (host-test): GameCube ~1,5 / 2 s,
+Wii ~2,3 ... 3 s, SNES-echo lang ~1,6 s.
 
 ## Eigen melodieën (melodiemodus, BIT aan)
 

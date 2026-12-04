@@ -125,16 +125,38 @@ int main() {
     CHECK(std::fabs(lo.cents) < 45 && std::fabs(hi.cents) < 45, "note %g: breath pitch too wild", midi);
     CHECK(hi.rms > lo.rms * 1.5, "note %g: no dynamics", midi);
   }
-  // ---------- reverb stays bounded and decays
-  {
-    ocInit(o); o.model = OC_ALTO; o.midi = 88; o.reverb = true; o.gate = true; o.tongue++;
+  // ---------- console reverbs: bounded, decaying, every model
+  printf("\nconsole reverb per model: peak, wet tail 0.3 s, tail 7.5 s, T60 estimate\n");
+  for (int m = 0; m < OC_MODELS; m++) {
+    ocInit(o); o.model = m; ocClear(o); o.midi = 88; o.reverb = true;
+    std::vector<float> pre; render((unsigned)(0.5 * OC_SR), pre);       // let the wet fade in
+    o.gate = true; o.tongue++;
     std::vector<float> y; render((unsigned)(1.0 * OC_SR), y);
-    o.gate = false; std::vector<float> t; render((unsigned)(6.0 * OC_SR), t);
+    o.gate = false; std::vector<float> t; render((unsigned)(8.0 * OC_SR), t);
     float pk = 0; for (float v : y) pk = std::max(pk, std::fabs(v));
-    const double tail1 = rms(t, (unsigned)(0.3 * OC_SR), (unsigned)(0.6 * OC_SR));
-    const double tail5 = rms(t, (unsigned)(5.5 * OC_SR), t.size());
-    printf("\nreverb: peak %.3f, tail 0.3 s %.4f, tail 5.5 s %.6f\n", pk, tail1, tail5);
-    CHECK(pk <= 1.0f && tail1 > 0.003 && tail5 < tail1 * 0.01, "reverb level / decay");
+    for (float v : t) pk = std::max(pk, std::fabs(v));
+    const double dry = rms(y, (unsigned)(0.5 * OC_SR), y.size());
+    const double t1 = rms(t, (unsigned)(0.3 * OC_SR), (unsigned)(0.5 * OC_SR));
+    const double t2 = rms(t, (unsigned)(1.3 * OC_SR), (unsigned)(1.5 * OC_SR));
+    const double t8 = rms(t, (unsigned)(7.5 * OC_SR), t.size());
+    const double t60 = (t2 > 0 && t1 > t2) ? 60.0 / (20 * std::log10(t1 / t2)) : -1;
+    printf("  %-8s %-16s peak %.3f  dry %.3f  tail %.4f  late %.6f  T60 ~%.1f s\n",
+           names[m], FX_NAMES[OC_FX_OF_MODEL[m]], pk, dry, t1, t8, t60);
+    CHECK(pk <= 1.0f, "%s reverb clips", names[m]);
+    CHECK(t1 > 0.002 && t1 < dry, "%s reverb level (tail %g, dry %g)", names[m], t1, dry);
+    // the SNES echo keeps a tiny integer residue (as the hardware does): < -60 dB
+    CHECK(t8 < t1 * 0.01 || t8 < 0.0005, "%s reverb does not die away", names[m]);
+  }
+  // SNES echo: first repeat exactly EDL x 16 ms after the input (512 samples at 32 kHz)
+  {
+    static ConsoleFx f; fxInit(f); fxLoad(f, 0);
+    int first = -1;
+    for (int i = 0; i < 6000; i++) {
+      const float y = fxStep(f, i == 0 ? 1.0f : 0.0f);
+      if (first < 0 && std::fabs(y) > 1e-4f) first = i;
+    }
+    printf("  SNES echo: first repeat after %d samples = %.1f ms (EDL %d)\n", first, first / 32.0, FX_PRESETS[0].edl);
+    CHECK(first >= (int)FX_PRESETS[0].edl * 512 && first <= (int)FX_PRESETS[0].edl * 512 + 8, "SNES echo delay");
   }
   // ---------- melody generator
   {

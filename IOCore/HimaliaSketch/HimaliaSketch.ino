@@ -13,7 +13,7 @@
 //                                   a pitch change while the gate is held is slurred
 //   - BIT switch .................. melody mode: the ocarina plays its own tunes (melody.h)
 //                                   on the trigger clock, SAMPLE TUNE = key
-//   - A/B button (sample side) .... temple reverb off / on
+//   - A/B button (sample side) .... console reverb off / on (SNES / GameCube / Wii, per model)
 //
 //  The 6 squares follow the melody generator (as the generative sequencer did):
 //   - clock: SAMPLE TRIGGER in / button, every trigger is one step
@@ -29,7 +29,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.2.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.3.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"

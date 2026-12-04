@@ -141,3 +141,8 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
 
 ## ocarina 0.2.0-beta
 - everything one octave higher (OC_SHIFT = 12 in ocarina.h; 0 = the real instruments' pitch)
+
+## ocarina 0.3.0-beta
+- console reverbs, one per model (A/B sample side = on / off), all at 32 kHz:
+  SNES S-DSP echo emulation (EDL, EFB, EVOL, 8-tap FIR), GameCube-style and
+  Wii-style reverbs, presets tuned towards the Zelda games of each console
