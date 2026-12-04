@@ -224,6 +224,16 @@ int main() {
     printf("  fall -120 c / 150 ms: at 50-90 ms %+.0f c, level %.3f\n", fall, rms(t, (unsigned)(0.05 * OC_SR), (unsigned)(0.09 * OC_SR)));
     CHECK(fall < -40, "fall");
   }
+  // ---------- wind modulation: gusts stay musical
+  for (float w : { -1.0f, 1.0f }) {
+    ocInit(o); o.model = OC_ALTO; o.midi = 88; o.timbre = 1.0f; o.wind = w; ocControl(o);
+    o.gate = true; o.tongue++;
+    std::vector<float> y; render((unsigned)(0.4 * OC_SR), y);
+    const double c = 1200 * std::log2(freqZC(y, (unsigned)(0.15 * OC_SR), (unsigned)(0.3 * OC_SR)) / ocHz(88));
+    float pk = 0; for (float v : y) pk = std::max(pk, std::fabs(v));
+    printf("wind %+.0f (airy): pitch %+.1f c, peak %.2f\n", w, c, pk);
+    CHECK(std::fabs(c) < 12 && pk <= 1.0f, "wind %g", w);
+  }
   // ---------- adaptive playing: interpretation of gate + note
   {
     OcExpr x; exprInit(x);
@@ -287,6 +297,8 @@ int main() {
       CHECK(offmode == 0 && moves > 3 && homes > 3 && maxoff <= 5, "harmony %d", sb);
       CHECK(clashes == 0, "melody clashes with chords on strong steps");
     }
+    CHECK(zhHarmonize(0).root == 0 && zhHarmonize(5).root == 5 && zhHarmonize(2).root == 7 &&
+          zhHarmonize(9).root == 5 && zhHarmonize(11).root == 7 && zhHarmonize(1).root == 1, "harmonize played notes");
     ZHarm h; zhInit(h);
     for (int i = 0; i < 20; i++) zhTuneStart(h, 0.0f);
     CHECK(h.key_off == 0 && h.prog == 0, "locked: home key, one progression");

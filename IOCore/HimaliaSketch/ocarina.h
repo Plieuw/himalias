@@ -114,6 +114,7 @@ struct Ocarina {
   volatile float x_fall_rate;   // per sample
   volatile float x_rel;         // release rate (per sample)
   volatile uint32_t slide;      // count up = slurred note with a slide (x_scoop)
+  volatile float wind;          // wind modulation -1 ... 1 (also on the analog noise out)
   OcSparkle sp;
   // ---- internal
   OcVoice  v[OC_VOICES];
@@ -171,6 +172,7 @@ static void ocInit(Ocarina &o) {
   for (int i = 0; i < OC_VOICES; i++) ocVoiceInit(o.v[i]);
   o.v[1].vib_inc = 5.0f / OC_SR; o.v[2].vib_inc = 5.5f / OC_SR;
   o.x_scoop = 0; o.x_scoop_rate = 0.001f; o.x_grace = 0; o.x_grace_n = 0; o.x_wobble = 0;
+  o.wind = 0;
   o.x_fall = 0; o.x_fall_rate = 0.001f; o.x_rel = 1.0f / (0.020f * OC_SR); o.slide = 0;
   for (int i = 0; i < OC_SPARK_N; i++) { o.sp.hz[i] = 1000; o.sp.ph[i] = o.sp.ph2[i] = o.sp.amp[i] = 0; }
   o.sp.req = 0; o.sp.seen = 0; o.sp.t = 0; o.sp.on = false;
@@ -271,7 +273,7 @@ static void ocControl(Ocarina &o) {
 #define OC_REL    (1.0f / (0.020f * OC_SR))   // breath stops: ~20 ms
 #define OC_SWELL  (1.0f / (0.060f * OC_SR))   // breath changes while playing
 
-static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
+static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul, float gust) {
   // tongue: a short stop of the air, then a "t" with a chiff
   if (v.onset_req != v.onset_seen) {
     v.onset_seen = v.onset_req;
@@ -302,7 +304,7 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
   if (vd < 0) vd = 0;
   if (vd > 1) vd = 1;
   v.vib_ph += v.vib_inc; if (v.vib_ph >= 1.0f) v.vib_ph -= 1.0f;
-  const float b = v.b_env * (1.0f + 0.10f * vd * ocSin(v.vib_ph));
+  const float b = v.b_env * (1.0f + 0.10f * vd * ocSin(v.vib_ph)) * (1.0f + 0.03f * gust);
 
   v.chiff *= 0.9985f;                                  // ~14 ms
 
@@ -343,7 +345,7 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
 
   // turbulence in the jet (more on the chiff)
   v.nz_lp += (n - v.nz_lp) * 0.35f;
-  const float turb = v.nz_lp * (v.noise + 0.25f * v.chiff);
+  const float turb = v.nz_lp * (v.noise * (1.0f + gust) + 0.25f * v.chiff);
   const float q = b * ocTanh(OC_G * (j + turb) + o.bias);
 
   // Helmholtz body: band-pass, peak gain 1
@@ -396,9 +398,12 @@ static inline float ocTick(Ocarina &o) {
   }
   const float n = ocNoise(o);
   const float cm = o.cv_mul;
+  // wind: gusts on the breath noise (and a touch on the breath), more at the airy end
+  float gust = o.wind * (0.3f + 0.7f * o.timbre);
+  if (gust < -0.9f) gust = -0.9f;
   float out = 0;
   const int nv = (o.model <= OC_BASS) ? 1 : 3;
-  for (int i = 0; i < nv; i++) out += ocVoiceTick(o, o.v[i], i == 0 ? n : ocNoise(o), cm);
+  for (int i = 0; i < nv; i++) out += ocVoiceTick(o, o.v[i], i == 0 ? n : ocNoise(o), cm, gust);
   out *= 1.2f;
   out += ocSparkTick(o.sp);
   out += fxTick(o.rv, out, OC_SR);

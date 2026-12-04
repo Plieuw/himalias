@@ -3,17 +3,37 @@
 //
 //  SAMPLE OUT is a physical-modelling ocarina (see ocarina.h): a Helmholtz
 //  vessel driven by an air jet, so pitch, tone and onset follow the breath
-//  like the real instrument.
+//  like the real instrument. Made for mono control: one gate, one pitch CV,
+//  one velocity CV. The panel, section by section:
+//
+//  SAMPLE section = the player
 //   - SAMPLE TUNE knob + CV ....... pitch: knob over the model's range (semitones), CV 1 V/oct
-//   - RATCHET knob ................ model: soprano, alto, bass, double, triple, consort, duet
-//   - SAMPLE SELECT knob + CV ..... tone: sweet and pure ... airy and reedy
-//   - CLOCK RATE knob ............. breath (dynamics): soft ... loud; harder is a little sharper
-//   - CV IN RATE jack ............. breath / velocity CV 0 ... +10 V (soft ... full)
+//                                   (melody mode: the key)
 //   - TRIGGER in / button ......... gate: blow while held, every new gate is tongued;
 //                                   a pitch change while the gate is held is slurred
-//   - BIT switch .................. melody mode: the ocarina plays its own tunes (melody.h)
-//                                   on the trigger clock, SAMPLE TUNE = key
+//   - RATCHET knob ................ model: soprano, alto, bass, double, triple, consort, duet
+//   - SAMPLE SELECT knob + CV ..... tone: sweet and pure ... airy and reedy (and how much wind)
 //   - A/B button (sample side) .... console reverb off / on (SNES / GameCube / Wii, per model)
+//   - BIT switch .................. melody mode: the ocarina plays its own tunes on the gate clock
+//
+//  NOISE section = the air
+//   - CLOCK RATE knob ............. breath (dynamics): soft ... loud; harder is a little sharper
+//   - CV IN RATE jack ............. breath / velocity CV 0 ... +10 V (soft ... full)
+//   - analog noise out (DAC0) ..... WIND: a smooth random modulation (sample & hold with
+//                                   slew), +-5 V. A new gust on every note, gliding over half
+//                                   the playing tempo; slow drifting gusts when nothing plays.
+//                                   The same wind blows inside: breath noise gusts (more at the
+//                                   airy end of SAMPLE SELECT) and a touch of breath
+//   - digital noise out (PA22) .... 5 ms trigger on every ocarina note (tongued or slurred)
+//   - LED CLK ..................... on while the ocarina sounds
+//
+//  SQUARES section = the accompaniment, always in the ocarina's key
+//   - SQUARES MAIN TUNE knob ...... octave under the ocarina: -3, -2, -1, 0 (4 detents)
+//   - SQUARES MAIN TUNE CV ........ transpose, 1 V/oct
+//   - SPREAD knob + CV ............ change: left = tune locked, right = always new
+//   - A/B button (squares side) ... scale: A = ocarina 5-note (1 b3 5 6), B = major
+//   - playing yourself: the squares harmonize your notes (I, IV, V, vi, ii of the key
+//     they hear) with a drone on the key; melody mode: melody, chords, drone
 //
 //  Adaptive playing (expr.h): from the gates and notes alone the ocarina
 //  scoops into leaps, slides slurred leaps, flicks into some phrases, wobbles
@@ -21,21 +41,12 @@
 //  legato you play. The melody generator gets Zelda-style chords and key
 //  changes (zharm.h), and a phrase that comes home gets a "secret" sparkle.
 //
-//  The 6 squares follow the melody generator (as the generative sequencer did):
-//   - clock: SAMPLE TRIGGER in / button, every trigger is one step
-//   - SQUARES MAIN TUNE knob + CV ... root pitch, same 1 V/oct scale as the CV out
-//   - SPREAD knob + CV .............. change: left = tune locked, right = always new
-//   - A/B button (squares side) ..... scale: A = ocarina 5-note (1 b3 5 6), B = major
-//   - noise side DAC out ............ melody pitch CV, 1 V/oct, 0 ... +5 V
-//   - PA22 (digital noise out) ...... 5 ms trigger on every melody note
-//   - LED CLK ....................... on while the ocarina sounds
-//
 //  Other changes against the factory firmware:
 //   - linker scripts use the full 1 MB flash of the ATSAMD51J20A
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.4.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.5.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -363,19 +374,17 @@ volatile uint32_t audio_tick = 0;          // counts 48 kHz audio ticks
 //  Generative sequencer state
 //
 volatile uint32_t seq_steps_pending = 0;   // set by the audio interrupt on each trigger
-// Sequencer pitch CV on the noise side DAC output (DAC0), positive only.
+// Wind modulation on the analog noise out (DAC0), +-5 V.
 // Output stage (schematic): Vout = DAC volts x 3.397 - 6.05 V
 //   -> 0 V at DAC code ~2210, ~365 codes per volt. Fine tune here if needed.
 #define SEQ_CV_ZERO_CODE   2210.0f
 #define SEQ_CV_CODES_PER_V  365.3f
-volatile uint16_t seq_cv_code = 2210;
-static float      seq_mel_volts = 0.0f;    // melody above the lowest note (1 V/oct)
+volatile float    wind_target = 0.0f;      // sample & hold value (-1 ... 1)
+volatile float    wind_coef   = 0.0001f;   // slew per audio tick
+static uint32_t   wind_last_ms = 0;
 volatile uint32_t seq_trig_ticks = 0;      // > 0: trigger out (PA22) is high
 #define SEQ_TRIG_TICKS  238                // 5 ms
-#define SEQ_CV_MIN_V      ( 0.0f)          // knob fully left: lowest note at 0 V
-#define SEQ_CV_MAX_V      ( 5.0f)          // knob fully right: highest note at +5 V
-#define SEQ_MEL_RANGE_V   (22.0f / 12.0f)  // headroom above the lowest note
-#define SEQ_F0_HZ         65.406f          // squares pitch at 0 V (C2)
+static float      ext_note = 0.0f;         // last played note (external mode)
 static uint16_t   seq_reg   = 0xB3A5;      // 16 bit texture register (which squares sound)
 static uint32_t   seq_rng   = 0x12345678;  // xorshift random
 static uint32_t   seq_pos   = 0;
@@ -421,13 +430,59 @@ static void ocSparkle(float key_midi, bool minor) {
   oc.sp.req++;
 }
 
-// one melody step (clock): the generator, the chords, the squares, the CV
-// out and, in melody mode, the ocarina
+// a new gust: sample & hold a random value, slew over half the playing tempo
+static void windNote(uint32_t now) {
+  wind_target = (float)(seqRand() & 0xFFFF) * (2.0f / 65536.0f) - 1.0f;
+  float pace = ex.pace;
+  if(pace < 0.05f) pace = 0.05f;
+  if(pace > 2.0f)  pace = 2.0f;
+  wind_coef = 1.0f / (0.5f * pace * OC_SR);
+  wind_last_ms = now;
+}
+// nothing playing: slow drifting gusts
+static void windIdle(uint32_t now) {
+  if(now - wind_last_ms > 1500u){
+    wind_target = (float)(seqRand() & 0xFFFF) * (2.0f / 65536.0f) - 1.0f;
+    wind_coef = 1.0f / (0.8f * OC_SR);
+    wind_last_ms = now;
+  }
+}
+
+// squares when you play yourself: harmonize the note in the key they hear
+static void extSquares(uint16_t r) {
+  const float relf = ext_note - (72.0f + (float)ex.key);          // above the key
+  int rel = (int)floorf(relf + 0.5f);
+  const ZChord ch = zhHarmonize(zhMod12(rel));
+  spreads[0] = exp2f(relf * (1.0f / 12.0f));                       // your note
+  spreads[1] = semisToRatio(zhChordTone(ch, 0) - 12);              // chord root (bass)
+  spreads[2] = semisToRatio(zhChordTone(ch, 1));                   // chord third
+  spreads[3] = semisToRatio(zhChordTone(ch, 2));                   // chord fifth
+  spreads[4] = exp2f(relf * (1.0f / 12.0f) + 1.0f);                // your note, octave up
+  spreads[5] = semisToRatio(-12);                                  // drone on the key
+  const bool on[6] = { true, (r & 0x0100) != 0, (r & 0x0200) != 0, (r & 0x0400) != 0,
+                       (r & 0x0800) != 0 && (r & 0x0020) != 0, true };
+  for(int i = 0; i < 6; i++){
+    const float pw = (float)((r >> (i * 2)) & 3) * 0.2f;
+    sq_TRS[i]  = on[i] ? pw : 3.0f;
+    flt_TRS[i] = ((r >> (i + 6)) & 1) ? -3.0f : 3.0f;
+  }
+}
+
+// one melody step (clock): the generator, the chords, the squares and, in
+// melody mode, the ocarina
 static void seqStep(uint16_t change_adc, bool scaleB) {
   // change: 0 (locked) ... 1 (always new)
   float p = (float)((int32_t)change_adc - 250) * (1.0f / (3700.0f - 250.0f));
   if(p < 0.05f) p = 0.0f;                         // small dead zone: really locked
   if(p > 1.0f)  p = 1.0f;
+
+  if(!melody_mode){                               // playing yourself: harmonize
+    uint16_t bit = seq_reg >> 15;
+    if((float)(seqRand() & 0xFFFF) < p * 0.5f * 65536.0f) bit ^= 1;
+    seq_reg = (uint16_t)((seq_reg << 1) | bit);
+    extSquares(seq_reg);
+    return;
+  }
 
   const int32_t n = scaleB ? 7 : 4;
   const int pos = mel.pos;                        // 0 ... 31 inside the tune
@@ -469,9 +524,8 @@ static void seqStep(uint16_t change_adc, bool scaleB) {
   spreads[4] = semisToRatio(semis + 12);                         // melody octave up
   spreads[5] = semisToRatio(k - 12);                             // drone on the key
 
-  // melody as 1 V/oct above the lowest note; the pitch knob adds the base
-  seq_mel_volts = (float)semis * (1.0f / 12.0f);
   seq_trig_ticks = SEQ_TRIG_TICKS;                // trigger out on every melody note
+  windNote(millis());                             // a new gust
 
   // which squares sound (melody always; others from the texture register)
   const bool on[6] = { true, (r & 0x0100) != 0, (r & 0x0200) != 0, (r & 0x0400) != 0,
@@ -594,7 +648,11 @@ void renderAudio() {
     int32_t dl = 2048 + (int32_t)(out * 2047.0f);
     if(dl < 0) dl = 0;  if(dl > 4095) dl = 4095;
     DAC->DATA[1].reg = (uint16_t)dl;            // SAMPLE OUT
-    DAC->DATA[0].reg = seq_cv_code;             // noise side DAC out: melody pitch CV
+    // analog noise out: the wind (slewed sample & hold), +-5 V; it also blows inside
+    static float wind = 0.0f;
+    wind += (wind_target - wind) * wind_coef;
+    oc.wind = wind;
+    DAC->DATA[0].reg = (uint16_t)(SEQ_CV_ZERO_CODE + wind * (5.0f * SEQ_CV_CODES_PER_V));
 
     // melody trigger out (PA22, former digital noise out): 5 ms per note
     if(seq_trig_ticks){
@@ -688,6 +746,7 @@ void loop() {
       note += cvVolts(sample_pitch_jack) * 12.0f;         // 1 V/oct
     oc_key = note;
     const uint32_t now = millis();
+    windIdle(now);
     if(melody_mode){
       oc.midi = note + mel_semis;
       oc.harm = mel_harm;
@@ -695,7 +754,6 @@ void loop() {
       // external notes: read the gate + note stream like a player would
       static uint32_t edges_seen = 0;
       static bool     ext_on = false;
-      static float    ext_note = 0.0f;
       const uint32_t ed = ext_edges;
       const bool     eg = ext_gate;
       if(ed != edges_seen){                               // new gate: tongued note
@@ -708,6 +766,8 @@ void loop() {
         oc.gate = true;
         oc.tongue++;
         ext_on = true;
+        seq_trig_ticks = SEQ_TRIG_TICKS;                  // trigger out
+        windNote(now);
       } else if(ext_on && eg && (note > ext_note + 0.5f || note < ext_note - 0.5f)){
         const ExprNote e = exprNoteOn(ex, now, note, true);   // pitch change under the gate: slur
         ocApplyNote(e);
@@ -716,6 +776,9 @@ void loop() {
         oc.harm = exprThirdBelow(ex, note) - note;
         ocControl(oc);
         if(e.scoop_cents != 0.0f) oc.slide++;
+        seq_trig_ticks = SEQ_TRIG_TICKS;
+        windNote(now);
+        extSquares(seq_reg);                              // squares follow the slur
       } else {
         oc.midi = note;
       }
@@ -723,6 +786,7 @@ void loop() {
         ocApplyFall(exprNoteOff(ex, now));
         oc.gate = false;
         ext_on = false;
+        sq_TRS[0] = 3.0f; sq_TRS[4] = 3.0f;               // squares: your note stops, chord stays
       }
       if(exprSparkle(ex, now))                            // phrase came home: sparkle
         ocSparkle(84.0f + (float)ex.key, false);
@@ -730,29 +794,16 @@ void loop() {
   }
 
   // -----------------------------------------------------------------
-  // SQR Speed
+  // SQUARES: always in the ocarina's key. MAIN TUNE knob = octave under the
+  // ocarina (-3 ... 0, 4 detents), MAIN TUNE CV = transpose 1 V/oct
   uint16_t sqr_pitch_poti = adc51.readAnalog(PB03,ADC_Channel15,false);  // Manual_6XSqr_Pitch Poti
   uint16_t sqr_pitch_jack = adc51.readAnalog(PB04,ADC_Channel6,true);    // CV_6XSqr_Pitch Poti
-  uint16_t sqr_pitch_sum = ((sqr_pitch_poti + sqr_pitch_jack)  );
-  if(sqr_pitch_jack > 4000)
-    sqr_pitch_sum = sqr_pitch_poti;
-
-  if(sqr_pitch_sum>4000) sqr_pitch_sum=4000;
-
-
-  // Squares pitch and melody CV out use the same 1 V/oct scale, so the
-  // squares and a VCO on the CV output play the same notes.
-  //   knob fully left = lowest note at 0 V = SEQ_F0_HZ
-  //   knob fully right = highest note at +5 V (5 octaves above SEQ_F0_HZ)
-  const float base = SEQ_CV_MIN_V + (float)sqr_pitch_sum * ((SEQ_CV_MAX_V - SEQ_MEL_RANGE_V - SEQ_CV_MIN_V) / 4000.0f);
-  {
-    int32_t code = (int32_t)(SEQ_CV_ZERO_CODE + (base + seq_mel_volts) * SEQ_CV_CODES_PER_V + 0.5f);
-    if(code < 0) code = 0;
-    if(code > 4095) code = 4095;
-    seq_cv_code = (uint16_t)code;
-  }
+  static uint16_t sq_oct_state = 1;
+  const int sq_oct = selectHyst(sqr_pitch_poti, 300, 3750, 3, sq_oct_state);
+  float sq_key = (melody_mode ? oc_key : 72.0f + (float)ex.key) - 36.0f + 12.0f * (float)sq_oct;
+  if(sqr_pitch_jack < 4000) sq_key += cvVolts(sqr_pitch_jack) * 12.0f;
   // squares phase runs -1 ... +1, so one cycle = 2.0 of phase
-  float inc_sqr = 2.0f * SEQ_F0_HZ * exp2f(base) * reciprocal_sr;
+  const float inc_sqr = 2.0f * ocHz(sq_key) * reciprocal_sr;
   thea_inc[0]=  spreads[0] * inc_sqr;
   thea_inc[1]=  spreads[1] * inc_sqr;
   thea_inc[2]=  spreads[2] * inc_sqr;
@@ -803,7 +854,9 @@ void loop() {
     Serial.print("  note ");   Serial.print(oc.midi, 2);
     Serial.print("  breath "); Serial.print(oc.dyn, 2);
     Serial.print(" x ");       Serial.print(oc.cv_mul, 2);
-    Serial.print("  sqr_tune "); Serial.println(sqr_pitch_sum);
+    Serial.print("  squares oct "); Serial.print(sq_oct);
+    Serial.print("  key "); Serial.print(ex.key);
+    Serial.print("  wind "); Serial.println(oc.wind, 2);
   }
 
 

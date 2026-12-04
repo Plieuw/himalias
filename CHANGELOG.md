@@ -155,3 +155,13 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
   iv), chromatic mediants, Lydian II; melody follows each chord's mode; key changes
   that come home; squares play the chords
 - "secret" sparkle (own rising broken-chord bell figure) when a phrase / key comes home
+
+## ocarina 0.5.0-beta
+- panel organised per section for mono control: SAMPLE = the player, NOISE = the air,
+  SQUARES = the accompaniment
+- analog noise out: WIND, a slewed sample & hold (+-5 V), new gust per note at half the
+  played tempo, slow drift when idle; also modulates the breath noise inside
+- digital noise out: trigger on every ocarina note, also when you play yourself
+- squares always in the ocarina's key: MAIN TUNE knob = octave below (4 detents),
+  CV = transpose; when you play yourself they harmonize your notes in the key they hear
+- melody pitch CV output removed (the analog out is the wind now)

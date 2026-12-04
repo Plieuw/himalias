@@ -3,8 +3,8 @@
 Branch: `himalia-ocarina-beta` (schoon vanaf `main`). `main` blijft de
 resonator-lijn, `himalia-strings-beta` de strijkers.
 
-Firmware: `firmware/Himalia_ocarina_v0.4.0-beta.uf2` (door CI gebouwd, ook bij
-de release `ocarina-v0.4.0-beta`). Flashen zoals altijd: dubbel op reset, het
+Firmware: `firmware/Himalia_ocarina_v0.5.0-beta.uf2` (door CI gebouwd, ook bij
+de release `ocarina-v0.5.0-beta`). Flashen zoals altijd: dubbel op reset, het
 .uf2-bestand op de USB-schijf `Himalia` zetten.
 
 ## Idee
@@ -23,25 +23,43 @@ echte ocarina:
 
 In melodiemodus speelt hij zijn **eigen deuntjes** (zie onder).
 
-## Bediening
+## Bediening (v0.5: per paneelsectie, voor mono aansturing)
+
+Gemaakt voor mono: één gate, één pitch-CV, één velocity-CV. Elke sectie van
+het paneel heeft één rol.
+
+**SAMPLE-sectie = de speler**
 
 | Himalia | Ocarina |
 |---|---|
-| SAMPLE TUNE knop + CV | toonhoogte: knop over het bereik van het model, in halve tonen; CV 1 V/oct erbovenop. Noten buiten het bereik vouwen per octaaf terug |
+| SAMPLE TUNE knop + CV | toonhoogte: knop over het bereik van het model (halve tonen), CV 1 V/oct. Melodiemodus: de toonsoort |
+| TRIGGER in / knop | gate: blazen zolang hij hoog is; elke nieuwe gate wordt getongd, toonhoogte veranderen onder de gate = legato |
 | RATCHET knop | model (7, zie onder) |
-| SAMPLE SELECT knop + CV | klank: links zoet en zuiver (de "game"-klank) ... rechts luchtig en rieterig (meer ademruis, 2e boventoon, randtoon) |
-| CLOCK RATE knop | adem / dynamiek: links zacht, midden = zuiver, rechts luid. Zoals een echte ocarina iets lager bij zacht en iets hoger bij luid; de "speler" corrigeert ~70 % daarvan |
-| CV IN RATE jack | adem- / velocity-CV, 0 ... +10 V = zacht ... vol (0 V is zacht, niet stil). Niet ingeplugd = alleen de knop |
-| TRIGGER in / knop | gate: blazen zolang hij hoog is, elke nieuwe gate wordt getongd. Toonhoogte veranderen terwijl de gate hoog blijft = legato (gebonden) |
-| BIT schakelaar | **melodiemodus**: de ocarina speelt zijn eigen deuntjes op de trigger-klok; SAMPLE TUNE kiest dan de toonsoort (grondtoon) |
-| A/B knop (sample-kant) | A = droog, B = console-galm; welke galm hangt aan het model (zie onder) |
-| SPREAD knop + CV | melodie: links = vast deuntje (herhaalt elke 32 stappen), rechts = steeds nieuw |
-| A/B knop (squares-kant) | toonladder: A = ocarina-5-toons (1 b3 5 6), B = majeur |
-| SQUARES MAIN TUNE + CV | grondtoon van de 6 squares / CV-uit (zoals op `main`) |
-| ruis-kant DAC uit | melodie-CV, 1 V/oct, 0 ... +5 V |
-| PA22 (digitale ruis uit) | 5 ms trigger op elke melodienoot |
+| SAMPLE SELECT knop + CV | klank: zoet en zuiver ... luchtig en rieterig (en hoeveel wind je hoort) |
+| A/B knop (sample-kant) | console-galm uit / aan (welke galm hangt aan het model) |
+| BIT schakelaar | melodiemodus: de ocarina speelt eigen deuntjes op je gate als klok |
+
+**NOISE-sectie = de lucht**
+
+| Himalia | Ocarina |
+|---|---|
+| CLOCK RATE knop | adem / dynamiek: zacht ... luid (midden = zuiver) |
+| CV IN RATE jack | adem- / velocity-CV, 0 ... +10 V = zacht ... vol |
+| analoge ruis-uit | **WIND**: vloeiende random modulatie (sample & hold met slew), ±5 V. Bij elke noot een nieuwe windvlaag die in een half tempo (uit je gates) toe-glijdt; speelt er niets, dan langzaam drijvende vlagen. Dezelfde wind waait ook intern: vlagen op de ademruis (meer aan de luchtige kant van SAMPLE SELECT) en een vleugje op de adem (±4 cent). Patch hem naar een filter, VCA of pan en alles ademt mee |
+| digitale ruis-uit | 5 ms trigger bij elke ocarinanoot (getongd of gebonden), in beide modi |
 | LED CLK | aan zolang de ocarina klinkt |
-| 6 square-uitgangen | volgen de melodie (melodie, sub-octaaf, terts/kwart eronder, kwint, octaaf, bourdon) |
+
+**SQUARES-sectie = de begeleiding, altijd in de toonsoort van de ocarina**
+
+| Himalia | Ocarina |
+|---|---|
+| SQUARES MAIN TUNE knop | octaaf onder de ocarina: −3, −2, −1, 0 (4 standen) |
+| SQUARES MAIN TUNE CV | transponeren, 1 V/oct |
+| SPREAD knop + CV | melodie: links vast ... rechts steeds nieuw |
+| A/B knop (squares-kant) | toonladder: A = ocarina-5-toons (1 b3 5 6), B = majeur |
+| 6 square-uitgangen | zelf spelen: jouw noot, akkoordgrondtoon, terts, kwint, jouw noot +1 oct, bourdon. Het akkoord is het eerste van I, IV, V, vi, ii in de gehoorde toonsoort dat je noot bevat (een noot buiten de toonsoort krijgt een majeurakkoord op zichzelf). Melodiemodus: melodie, akkoord, bourdon |
+
+De melodie-CV-uitgang van v0.1–v0.4 is vervallen: de analoge uitgang is nu de wind.
 
 ## Modellen (RATCHET)
 

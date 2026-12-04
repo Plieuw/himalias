@@ -147,3 +147,16 @@ static inline int zhChordToneBelow(const ZChord &c, int semis) {
   for (int d = 1; d <= 12; d++) if (zhIsChordTone(c, semis - d) && d >= 3) return semis - d;
   return semis - 5;
 }
+
+// harmonize a played note (external mode): the first diatonic triad of the
+// major key that holds it, in the order I, IV, V, vi, ii; a note outside the
+// key gets a major chord on itself (a chromatic-mediant colour)
+static inline ZChord zhHarmonize(int rel) {
+  static const uint8_t order[5] = { ZC_I, ZC_IV, ZC_V, ZC_vi, ZC_ii };
+  for (int i = 0; i < 5; i++) {
+    const ZChord &c = ZH_CHORDS[order[i]];
+    if (zhIsChordTone(c, rel)) return c;
+  }
+  ZChord c = { (int8_t)zhMod12(rel), false, ZM_ION };
+  return c;
+}
