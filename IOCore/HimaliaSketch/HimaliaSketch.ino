@@ -319,8 +319,14 @@ void setup() {
   pinMode(PB17,INPUT_PULLUP); // 8Bit or sample Button
   pinMode(PB16,INPUT_PULLUP); // Manual Trigger
   pinMode(PB23,INPUT_PULLUP); // Manual Trigger
-  pinMode(PB22,INPUT_PULLUP); // DIGITAL NOISE TRIGGER IN: one of these two (see renderAudio)
-  pinMode(PA27,INPUT_PULLUP);
+  // DIGITAL NOISE TRIGGER IN: one of these two (see renderAudio). The variant
+  // has no Arduino names for PB22 / PA27: input with pull-up via the registers
+  PORT->Group[PORTB].DIRCLR.reg = 1ul << 22;
+  PORT->Group[PORTB].OUTSET.reg = 1ul << 22;
+  PORT->Group[PORTB].PINCFG[22].reg = PORT_PINCFG_INEN | PORT_PINCFG_PULLEN;
+  PORT->Group[PORTA].DIRCLR.reg = 1ul << 27;
+  PORT->Group[PORTA].OUTSET.reg = 1ul << 27;
+  PORT->Group[PORTA].PINCFG[27].reg = PORT_PINCFG_INEN | PORT_PINCFG_PULLEN;
 
   ocInit(oc);
   ocControl(oc);
