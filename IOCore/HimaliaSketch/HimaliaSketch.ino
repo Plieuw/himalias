@@ -19,13 +19,15 @@
 //  NOISE section = the air
 //   - CLOCK RATE knob ............. breath (dynamics): soft ... loud; harder is a little sharper
 //   - CV IN RATE jack ............. breath / velocity CV 0 ... +10 V (soft ... full)
-//   - analog noise out (DAC0) ..... WIND: a smooth random modulation (sample & hold with
+//   - SAMPLE/HOLD CV OUT (DAC0) ... WIND: a smooth random modulation (sample & hold with
 //                                   slew), +-5 V. A new gust on every note, gliding over half
 //                                   the playing tempo; slow drifting gusts when nothing plays.
 //                                   The same wind blows inside: breath noise gusts (more at the
 //                                   airy end of SAMPLE SELECT) and a touch of breath
-//   - digital noise out (PA22) .... 5 ms trigger on every ocarina note (tongued or slurred)
+//   - DIGITAL NOISE OUT (PA22) .... 5 ms trigger on every ocarina note (tongued or slurred)
 //   - LED CLK ..................... on while the ocarina sounds
+//   - ANALOG NOISE OUT, noise mix knob, CV IN NOISE FILTER, comparator: analog
+//     hardware, untouched by the firmware; DIGITAL NOISE TRIGGER IN: unused
 //
 //  SQUARES section = the accompaniment, always in the ocarina's key
 //   - SQUARES MAIN TUNE knob ...... octave under the ocarina: -3, -2, -1, 0 (4 detents)

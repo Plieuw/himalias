@@ -37,7 +37,7 @@ het paneel heeft één rol.
 | RATCHET knop | model (7, zie onder) |
 | SAMPLE SELECT knop + CV | klank: zoet en zuiver ... luchtig en rieterig (en hoeveel wind je hoort) |
 | A/B knop (sample-kant) | console-galm uit / aan (welke galm hangt aan het model) |
-| BIT schakelaar | melodiemodus: de ocarina speelt eigen deuntjes op je gate als klok |
+| BITRATE knop | melodiemodus: de ocarina speelt eigen deuntjes op je gate als klok |
 
 **NOISE-sectie = de lucht**
 
@@ -45,8 +45,8 @@ het paneel heeft één rol.
 |---|---|
 | CLOCK RATE knop | adem / dynamiek: zacht ... luid (midden = zuiver) |
 | CV IN RATE jack | adem- / velocity-CV, 0 ... +10 V = zacht ... vol |
-| analoge ruis-uit | **WIND**: vloeiende random modulatie (sample & hold met slew), ±5 V. Bij elke noot een nieuwe windvlaag die in een half tempo (uit je gates) toe-glijdt; speelt er niets, dan langzaam drijvende vlagen. Dezelfde wind waait ook intern: vlagen op de ademruis (meer aan de luchtige kant van SAMPLE SELECT) en een vleugje op de adem (±4 cent). Patch hem naar een filter, VCA of pan en alles ademt mee |
-| digitale ruis-uit | 5 ms trigger bij elke ocarinanoot (getongd of gebonden), in beide modi |
+| SAMPLE/HOLD CV OUT | **WIND**: vloeiende random modulatie (sample & hold met slew), ±5 V. Bij elke noot een nieuwe windvlaag die in een half tempo (uit je gates) toe-glijdt; speelt er niets, dan langzaam drijvende vlagen. Dezelfde wind waait ook intern: vlagen op de ademruis (meer aan de luchtige kant van SAMPLE SELECT) en een vleugje op de adem (±4 cent). Patch hem naar een filter, VCA of pan en alles ademt mee |
+| DIGITAL NOISE OUT | 5 ms trigger bij elke ocarinanoot (getongd of gebonden), in beide modi |
 | LED CLK | aan zolang de ocarina klinkt |
 
 **SQUARES-sectie = de begeleiding, altijd in de toonsoort van de ocarina**
@@ -59,7 +59,10 @@ het paneel heeft één rol.
 | A/B knop (squares-kant) | toonladder: A = ocarina-5-toons (1 b3 5 6), B = majeur |
 | 6 square-uitgangen | zelf spelen: jouw noot, akkoordgrondtoon, terts, kwint, jouw noot +1 oct, bourdon. Het akkoord is het eerste van I, IV, V, vi, ii in de gehoorde toonsoort dat je noot bevat (een noot buiten de toonsoort krijgt een majeurakkoord op zichzelf). Melodiemodus: melodie, akkoord, bourdon |
 
-De melodie-CV-uitgang van v0.1–v0.4 is vervallen: de analoge uitgang is nu de wind.
+De melodie-CV-uitgang van v0.1–v0.4 is vervallen: de S&H CV OUT is nu de wind.
+ANALOG NOISE OUT, de ruismix-knop, CV IN NOISE FILTER en de comparator zijn
+puur analoge hardware en werken zoals altijd (de firmware raakt ze niet).
+De DIGITAL NOISE TRIGGER IN wordt (nog) niet gebruikt.
 
 ## Modellen (RATCHET)
 
