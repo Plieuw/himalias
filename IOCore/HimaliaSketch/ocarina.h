@@ -35,17 +35,19 @@
 
 enum { OC_SOPRANO = 0, OC_ALTO, OC_BASS, OC_DOUBLE, OC_TRIPLE, OC_CONSORT, OC_DUET, OC_MODELS };
 
-// sounding ranges in MIDI notes (12-hole: three subholes below the C)
-//   soprano C A5 ... F7, alto C A4 ... F6, bass C A3 ... F5
+// sounding ranges in MIDI notes (12-hole: three subholes below the C), all
+// one octave above the real instruments (OC_SHIFT, v0.2: it sounded too low)
+//   soprano C A5 ... F7, alto C A4 ... F6, bass C A3 ... F5  (+ OC_SHIFT)
 //   double alto C: chamber 1 A4 ... D#6, chamber 2 E6 ... C7
 //   triple alto C: + chamber 3 C#7 ... G7
+#define OC_SHIFT 12.0f
 struct OcRange { float lo, hi; };
-static const OcRange OC_R_SOP  = { 81.0f, 101.0f };
-static const OcRange OC_R_ALTO = { 69.0f,  89.0f };
-static const OcRange OC_R_BASS = { 57.0f,  77.0f };
-static const OcRange OC_R_CH1  = { 69.0f,  87.0f };
-static const OcRange OC_R_CH2  = { 88.0f,  96.0f };
-static const OcRange OC_R_CH3  = { 97.0f, 103.0f };
+static const OcRange OC_R_SOP  = { 81.0f + OC_SHIFT, 101.0f + OC_SHIFT };
+static const OcRange OC_R_ALTO = { 69.0f + OC_SHIFT,  89.0f + OC_SHIFT };
+static const OcRange OC_R_BASS = { 57.0f + OC_SHIFT,  77.0f + OC_SHIFT };
+static const OcRange OC_R_CH1  = { 69.0f + OC_SHIFT,  87.0f + OC_SHIFT };
+static const OcRange OC_R_CH2  = { 88.0f + OC_SHIFT,  96.0f + OC_SHIFT };
+static const OcRange OC_R_CH3  = { 97.0f + OC_SHIFT, 103.0f + OC_SHIFT };
 
 struct OcVoice {
   // ---- set by ocControl (loop)
@@ -206,7 +208,7 @@ static void ocControl(Ocarina &o) {
     }
     case OC_DOUBLE: case OC_TRIPLE: {
       const bool tri = o.model == OC_TRIPLE;
-      const OcRange whole = { 69.0f, tri ? 103.0f : 96.0f };
+      const OcRange whole = { OC_R_CH1.lo, tri ? OC_R_CH3.hi : OC_R_CH2.hi };
       const float n = ocFold(m, whole);
       int ch = 0;
       if (n > OC_R_CH1.hi + 0.5f) ch = 1;

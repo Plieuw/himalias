@@ -75,8 +75,8 @@ static Note play(int model, float midi, float dyn, float timbre) {
   double target = midi;
   if (model == OC_SOPRANO) target = ocFold(midi, OC_R_SOP);
   else if (model == OC_BASS) target = ocFold(midi, OC_R_BASS);
-  else if (model == OC_DOUBLE) target = ocFold(midi, OcRange{69, 96});
-  else if (model == OC_TRIPLE) target = ocFold(midi, OcRange{69, 103});
+  else if (model == OC_DOUBLE) target = ocFold(midi, OcRange{OC_R_CH1.lo, OC_R_CH2.hi});
+  else if (model == OC_TRIPLE) target = ocFold(midi, OcRange{OC_R_CH1.lo, OC_R_CH3.hi});
   else target = ocFold(midi, OC_R_ALTO);
   const double hz = ocHz((float)target);
   if (model <= OC_TRIPLE) {
@@ -98,7 +98,7 @@ int main() {
   // ---------- every model over its range
   printf("model     note  cents   rms    h2dB   h3dB  onset  tail\n");
   for (int m = 0; m < OC_MODELS; m++) {
-    for (float midi = 57; midi <= 105; midi += 4) {
+    for (float midi = 57; midi <= 117; midi += 4) {
       const Note n = play(m, midi, 0.5f, 0.3f);
       CHECK(n.rms > 0.02, "%s %g silent or out of bounds (rms %g)", names[m], midi, n.rms);
       if (m <= OC_TRIPLE) CHECK(std::fabs(n.cents) < 8, "%s %g out of tune %.1f cents", names[m], midi, n.cents);
@@ -109,13 +109,13 @@ int main() {
     }
   }
   // ---------- pure tone at the sweet end
-  for (float midi = 69; midi <= 89; midi += 5) {
+  for (float midi = 81; midi <= 101; midi += 5) {
     const Note n = play(OC_ALTO, midi, 0.5f, 0.0f);
     CHECK(n.h3db < -20 && n.h2db < -20, "alto %g not pure (h2 %.1f h3 %.1f)", midi, n.h2db, n.h3db);
   }
   // ---------- breath -> pitch (real ocarinas: blowing harder raises the pitch)
   printf("\nbreath knob -> pitch (alto, ~70 %% shaded by the player)\n");
-  for (float midi = 69; midi <= 89; midi += 10) {
+  for (float midi = 81; midi <= 101; midi += 10) {
     const Note lo = play(OC_ALTO, midi, 0.0f, 0.3f);
     const Note mid = play(OC_ALTO, midi, 0.5f, 0.3f);
     const Note hi = play(OC_ALTO, midi, 1.0f, 0.3f);
@@ -127,7 +127,7 @@ int main() {
   }
   // ---------- reverb stays bounded and decays
   {
-    ocInit(o); o.model = OC_ALTO; o.midi = 76; o.reverb = true; o.gate = true; o.tongue++;
+    ocInit(o); o.model = OC_ALTO; o.midi = 88; o.reverb = true; o.gate = true; o.tongue++;
     std::vector<float> y; render((unsigned)(1.0 * OC_SR), y);
     o.gate = false; std::vector<float> t; render((unsigned)(6.0 * OC_SR), t);
     float pk = 0; for (float v : y) pk = std::max(pk, std::fabs(v));

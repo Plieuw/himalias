@@ -138,3 +138,6 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
 - melody mode (BIT): original tunes in A A' B A'' form, SPREAD = change, two scales
 - temple reverb (A/B sample side)
 - host DSP test tests/ocarina_smoke.cpp, CI build + release
+
+## ocarina 0.2.0-beta
+- everything one octave higher (OC_SHIFT = 12 in ocarina.h; 0 = the real instruments' pitch)

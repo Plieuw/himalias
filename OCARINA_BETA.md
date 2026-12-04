@@ -3,8 +3,8 @@
 Branch: `himalia-ocarina-beta` (schoon vanaf `main`). `main` blijft de
 resonator-lijn, `himalia-strings-beta` de strijkers.
 
-Firmware: `firmware/Himalia_ocarina_v0.1.0-beta.uf2` (door CI gebouwd, ook bij
-de release `ocarina-v0.1.0-beta`). Flashen zoals altijd: dubbel op reset, het
+Firmware: `firmware/Himalia_ocarina_v0.2.0-beta.uf2` (door CI gebouwd, ook bij
+de release `ocarina-v0.2.0-beta`). Flashen zoals altijd: dubbel op reset, het
 .uf2-bestand op de USB-schijf `Himalia` zetten.
 
 ## Idee
@@ -47,15 +47,15 @@ In melodiemodus speelt hij zijn **eigen deuntjes** (zie onder).
 
 | # | model | bereik | bijzonder |
 |---|---|---|---|
-| 0 | sopraan C (12-gaats) | A5 ... F7 | helder, hoog |
-| 1 | alt C (12-gaats) | A4 ... F6 | de klassieke ocarina zoals in de game, standaard |
-| 2 | bas C (12-gaats) | A3 ... F5 | zacht en donker, trager aanspreken |
-| 3 | dubbele alt C | A4 ... C7 | 2 kamers (A4–D#6, E6–C7); een kamerwissel wordt opnieuw aangeblazen, de hogere kamer klinkt iets luider en luchtiger |
-| 4 | triple alt C | A4 ... G7 | 3 kamers (+ C#7–G7) |
+| 0 | sopraan C (12-gaats) | A6 ... F8 | helder, hoog |
+| 1 | alt C (12-gaats) | A5 ... F7 | de klassieke ocarina zoals in de game, standaard |
+| 2 | bas C (12-gaats) | A4 ... F6 | zacht en donker, trager aanspreken |
+| 3 | dubbele alt C | A5 ... C8 | 2 kamers (A5–D#7, E7–C8); een kamerwissel wordt opnieuw aangeblazen, de hogere kamer klinkt iets luider en luchtiger |
+| 4 | triple alt C | A5 ... G8 | 3 kamers (+ C#8–G8) |
 | 5 | consort | | bas + alt + sopraan in octaven, net niet tegelijk, licht ontstemd t.o.v. elkaar |
 | 6 | duet | | twee alten + bas. Melodiemodus: tweede stem een diatonische terts eronder; anders een kwint eronder |
 
-Bereiken volgens de gangbare 12-gaats C-ocarina's (drie halve tonen
+**v0.2: alles klinkt een octaaf hoger dan de echte instrumenten** (instelbaar met `OC_SHIFT` in `ocarina.h`, 0 = echte hoogte). De bereiken zijn verder die van de gangbare 12-gaats C-ocarina's (drie halve tonen
 subgaten onder de C) en de meerkamer-indeling (Aziatisch systeem).
 
 ## Eigen melodieën (melodiemodus, BIT aan)
