@@ -1,5 +1,9 @@
 # Himalia - IO Instruments
 
+> **Branch `himalia-ocarina-beta`:** SAMPLE OUT is a physical-modelling ocarina
+> with its own melody generator. See [OCARINA_BETA.md](OCARINA_BETA.md) (Dutch).
+> The resonator / sequencer sections below describe `main`.
+
 Himalia is a eurorack module with an samd51 cortex m4 mcu. The firmeware can build complete
 in a docker enviroment, so it has no library conflicts on build machine.
 The firmware is written in arduino style so it is easy to use and modify.

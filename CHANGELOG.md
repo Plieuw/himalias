@@ -130,3 +130,11 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
 - squares- en noise-kant ongewijzigd (spread-keuze met hysterese)
 
 **Beta:** gebouwd en gesimuleerd, nog niet uitgebreid op hardware getest. Problemen graag als issue melden.
+
+## ocarina 0.1.0-beta (branch himalia-ocarina-beta)
+- SAMPLE OUT: physical-modelling ocarina (Helmholtz vessel + air jet), 7 models:
+  soprano / alto / bass C 12-hole, double and triple alto C, consort, duet
+- breath knob + breath CV, pitch follows the breath like a real ocarina
+- melody mode (BIT): original tunes in A A' B A'' form, SPREAD = change, two scales
+- temple reverb (A/B sample side)
+- host DSP test tests/ocarina_smoke.cpp, CI build + release
