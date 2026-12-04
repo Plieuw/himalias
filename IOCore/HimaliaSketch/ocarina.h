@@ -61,6 +61,7 @@ struct OcVoice {
   volatile float level;             // mix level
   volatile float vib_inc;           // vibrato phase increment
   volatile uint32_t onset_delay;    // ensemble: samples late after the tongue
+  volatile float g, dg;             // filter g and dg per unit of frequency ratio (pitch bends)
 
   // ---- audio state
   float ic1, ic2;
@@ -69,6 +70,19 @@ struct OcVoice {
   float b_env, chiff, held, vib_ph, nz_lp, hp_x, hp_y;
   uint32_t onset_seen, wait;
   bool  gate_eff;
+  // adaptive playing (expr.h): pitch gestures in cents
+  float bend, bend_rate, pvib;
+  uint32_t grace, slide_seen;
+};
+
+// the "secret" sparkle: a rising broken chord of small bells (own figure)
+#define OC_SPARK_N 7
+struct OcSparkle {
+  volatile float hz[OC_SPARK_N];
+  volatile uint32_t req;
+  uint32_t seen, t;
+  float ph[OC_SPARK_N], ph2[OC_SPARK_N], amp[OC_SPARK_N];
+  bool on;
 };
 
 #include "consolefx.h"
@@ -90,6 +104,17 @@ struct Ocarina {
   volatile uint32_t tongue;     // count up = tongued note (gate edge / melody)
   volatile float cv_mul;        // breath CV multiplier (0.6 ... 1), audio rate
   volatile bool  reverb;
+  // ---- adaptive playing (set in loop just before a tongue / slide / release)
+  volatile float x_scoop;       // start of the bend into a note (cent)
+  volatile float x_scoop_rate;  // per sample
+  volatile float x_grace;       // flick from above (cent) ...
+  volatile uint32_t x_grace_n;  // ... for this many samples
+  volatile float x_wobble;      // pitch vibrato on held notes (cent)
+  volatile float x_fall;        // fall at the release (cent)
+  volatile float x_fall_rate;   // per sample
+  volatile float x_rel;         // release rate (per sample)
+  volatile uint32_t slide;      // count up = slurred note with a slide (x_scoop)
+  OcSparkle sp;
   // ---- internal
   OcVoice  v[OC_VOICES];
   int      chamber;             // multi-chamber: sounding chamber
@@ -135,6 +160,8 @@ static void ocVoiceInit(OcVoice &v) {
   for (int i = 0; i < OC_JET_MAX; i++) v.jet[i] = 0;
   v.w = 0; v.b_env = v.chiff = v.held = v.vib_ph = v.nz_lp = v.hp_x = v.hp_y = 0;
   v.onset_seen = 0; v.wait = 0; v.gate_eff = false;
+  v.g = 0.05f; v.dg = 0.05f;
+  v.bend = 0; v.bend_rate = 0.001f; v.pvib = 0; v.grace = 0; v.slide_seen = 0;
 }
 
 static void ocInit(Ocarina &o) {
@@ -143,6 +170,10 @@ static void ocInit(Ocarina &o) {
   o.chamber = 0; o.tongue_seen = 0; o.rng = 0x2545F491u; o.bias = 0.1f; o.direct = 0.0f;
   for (int i = 0; i < OC_VOICES; i++) ocVoiceInit(o.v[i]);
   o.v[1].vib_inc = 5.0f / OC_SR; o.v[2].vib_inc = 5.5f / OC_SR;
+  o.x_scoop = 0; o.x_scoop_rate = 0.001f; o.x_grace = 0; o.x_grace_n = 0; o.x_wobble = 0;
+  o.x_fall = 0; o.x_fall_rate = 0.001f; o.x_rel = 1.0f / (0.020f * OC_SR); o.slide = 0;
+  for (int i = 0; i < OC_SPARK_N; i++) { o.sp.hz[i] = 1000; o.sp.ph[i] = o.sp.ph2[i] = o.sp.amp[i] = 0; }
+  o.sp.req = 0; o.sp.seen = 0; o.sp.t = 0; o.sp.on = false;
   fxInit(o.rv);
   fxLoad(o.rv, OC_FX_OF_MODEL[OC_ALTO]);
 }
@@ -174,6 +205,7 @@ static void ocSetNote(Ocarina &o, OcVoice &v, float midi, const OcRange &r, floa
   const float k  = 1.0f / Q;
   const float a1 = 1.0f / (1.0f + g * (g + k));
   v.a1 = a1; v.a2 = g * a1; v.a3 = g * g * a1; v.k = k;
+  v.g = g; v.dg = 3.14159265f * f / OC_SR * (1.0f + g * g);
   v.half_T = 0.5f * OC_SR / f;
   v.bnom = bnom;
   v.b_target = bnom * (0.6f + 0.8f * o.dyn);     // cv_mul goes on at audio rate
@@ -247,12 +279,19 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
     v.b_env *= 0.25f;
     v.chiff = 1.0f;
     v.held = 0;
+    v.bend = o.x_scoop; v.bend_rate = o.x_scoop_rate;     // adaptive playing
+    v.grace = o.x_grace_n; v.pvib = o.x_wobble;
+  }
+  if (o.slide != v.slide_seen) {                           // slurred leap: slide in
+    v.slide_seen = o.slide;
+    v.bend = o.x_scoop; v.bend_rate = o.x_scoop_rate;
+    v.held = 0; v.pvib = o.x_wobble;
   }
   bool gate = v.gate;
   if (v.wait) { v.wait--; gate = false; }
 
   const float tgt = gate ? v.b_target * cv_mul : 0.0f;
-  float rate = OC_REL;
+  float rate = o.x_rel;
   if (tgt > v.b_env) rate = (v.b_env < 0.6f * tgt) ? OC_ATT : OC_SWELL;
   else if (gate)     rate = OC_SWELL;
   v.b_env += (tgt - v.b_env) * rate;
@@ -267,11 +306,31 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
 
   v.chiff *= 0.9985f;                                  // ~14 ms
 
+  // pitch gestures: scoop / slide into the note, fall at the release, flick,
+  // and the stick-wobble vibrato on held notes
+  if (gate) v.bend += (0.0f - v.bend) * v.bend_rate;
+  else      v.bend += (o.x_fall - v.bend) * o.x_fall_rate;
+  float wd = (v.held - 0.30f) * (1.0f / 0.5f);
+  if (wd < 0) wd = 0;
+  if (wd > 1) wd = 1;
+  float cents = v.bend + v.pvib * wd * ocSin(v.vib_ph);
+  if (v.grace) { v.grace--; cents += o.x_grace; }
+  float a1 = v.a1, a2 = v.a2, a3 = v.a3, halfT = v.half_T;
+  if (cents > 0.05f || cents < -0.05f) {
+    if (cents > 300.0f) cents = 300.0f;
+    if (cents < -300.0f) cents = -300.0f;
+    const float xr = cents * 0.000577623f;               // ln 2 / 1200
+    const float dl = xr + 0.5f * xr * xr;                // frequency ratio - 1
+    const float g = v.g + v.dg * dl;
+    a1 = 1.0f / (1.0f + g * (g + v.k)); a2 = g * a1; a3 = g * a2;
+    halfT = v.half_T / (1.0f + dl);
+  }
+
   // jet travel time follows the breath
   float r = (b > 0.01f) ? sqrtf(v.bnom / b) : 1.3f;
   if (r < 0.75f) r = 0.75f;
   if (r > 1.3f) r = 1.3f;
-  float D = (r - 0.0102f) * v.half_T;      // -0.032 rad: measured loop phase lag
+  float D = (r - 0.0102f) * halfT;      // -0.032 rad: measured loop phase lag
   if (D > OC_JET_MAX - 3) D = OC_JET_MAX - 3;
   if (D < 1.0f) D = 1.0f;
   float rp = (float)v.w - D;
@@ -290,8 +349,8 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
   // Helmholtz body: band-pass, peak gain 1
   const float x  = -q;
   const float v3 = x - v.ic2;
-  const float v1 = v.a1 * v.ic1 + v.a2 * v3;
-  const float v2 = v.ic2 + v.a2 * v.ic1 + v.a3 * v3;
+  const float v1 = a1 * v.ic1 + a2 * v3;
+  const float v2 = v.ic2 + a2 * v.ic1 + a3 * v3;
   v.ic1 = 2.0f * v1 - v.ic1;
   v.ic2 = 2.0f * v2 - v.ic2;
   float p = v.k * v1;
@@ -307,6 +366,29 @@ static inline float ocVoiceTick(Ocarina &o, OcVoice &v, float n, float cv_mul) {
   return (p + o.direct * v.hp_y + air) * v.level;
 }
 
+static inline float ocSparkTick(OcSparkle &s) {
+  if (s.req != s.seen) {
+    s.seen = s.req; s.t = 0; s.on = true;
+    for (int i = 0; i < OC_SPARK_N; i++) s.amp[i] = 0;
+  }
+  if (!s.on) return 0.0f;
+  const uint32_t step = (uint32_t)(0.045f * OC_SR);       // one bell every 45 ms
+  if (s.t % step == 0 && s.t / step < OC_SPARK_N) {
+    const uint32_t k = s.t / step;
+    s.amp[k] = 1.0f; s.ph[k] = 0; s.ph2[k] = 0;
+  }
+  float y = 0;
+  for (int k = 0; k < OC_SPARK_N; k++) {
+    if (s.amp[k] < 0.0005f) continue;
+    s.ph[k] += s.hz[k] * (1.0f / OC_SR);         if (s.ph[k] >= 1.0f) s.ph[k] -= 1.0f;
+    s.ph2[k] += 3.01f * s.hz[k] * (1.0f / OC_SR); if (s.ph2[k] >= 1.0f) s.ph2[k] -= 1.0f;
+    y += s.amp[k] * (ocSin(s.ph[k]) + 0.3f * s.amp[k] * ocSin(s.ph2[k]));
+    s.amp[k] *= 0.99996f;                                  // ~0.5 s bell
+  }
+  if (++s.t > step * OC_SPARK_N + (uint32_t)(4.0f * OC_SR)) s.on = false;
+  return y * 0.09f;
+}
+
 static inline float ocTick(Ocarina &o) {
   if (o.tongue != o.tongue_seen) {                    // tongued note
     o.tongue_seen = o.tongue;
@@ -318,6 +400,7 @@ static inline float ocTick(Ocarina &o) {
   const int nv = (o.model <= OC_BASS) ? 1 : 3;
   for (int i = 0; i < nv; i++) out += ocVoiceTick(o, o.v[i], i == 0 ? n : ocNoise(o), cm);
   out *= 1.2f;
+  out += ocSparkTick(o.sp);
   out += fxTick(o.rv, out, OC_SR);
   if (out > 1.5f) out = 1.5f;
   if (out < -1.5f) out = -1.5f;

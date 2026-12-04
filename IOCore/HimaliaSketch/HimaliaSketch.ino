@@ -15,6 +15,12 @@
 //                                   on the trigger clock, SAMPLE TUNE = key
 //   - A/B button (sample side) .... console reverb off / on (SNES / GameCube / Wii, per model)
 //
+//  Adaptive playing (expr.h): from the gates and notes alone the ocarina
+//  scoops into leaps, slides slurred leaps, flicks into some phrases, wobbles
+//  on held notes and falls off long last notes, more so the slower and more
+//  legato you play. The melody generator gets Zelda-style chords and key
+//  changes (zharm.h), and a phrase that comes home gets a "secret" sparkle.
+//
 //  The 6 squares follow the melody generator (as the generative sequencer did):
 //   - clock: SAMPLE TRIGGER in / button, every trigger is one step
 //   - SQUARES MAIN TUNE knob + CV ... root pitch, same 1 V/oct scale as the CV out
@@ -29,7 +35,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.3.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.4.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -46,8 +52,14 @@ static void seqStep(uint16_t change_adc, bool scaleB);
 
 #include "ocarina.h"      // the ocarina voice
 #include "melody.h"       // its own tunes
+#include "zharm.h"        // Zelda-style chords, key changes
+#include "expr.h"         // adaptive playing: gestures from gate + note
 Ocarina           oc;
 Melody            mel;
+ZHarm             zh;
+OcExpr            ex;
+volatile bool     ext_gate  = false;       // trigger in / button held (from the audio interrupt)
+volatile uint32_t ext_edges = 0;           // trigger rising edges
 volatile bool     melody_mode = false;     // BIT switch
 static float      mel_semis = 0.0f;        // melody note above the key (melody mode)
 static float      mel_harm  = -7.0f;       // duet harmony interval
@@ -292,6 +304,8 @@ void setup() {
 
   ocInit(oc);
   ocControl(oc);
+  exprInit(ex);
+  zhInit(zh);
   melInit(mel);
   seqStep(0, false);   // start the squares with a defined pattern
   melInit(mel);        // ... and the tune from its first step
@@ -364,7 +378,6 @@ volatile uint32_t seq_trig_ticks = 0;      // > 0: trigger out (PA22) is high
 #define SEQ_F0_HZ         65.406f          // squares pitch at 0 V (C2)
 static uint16_t   seq_reg   = 0xB3A5;      // 16 bit texture register (which squares sound)
 static uint32_t   seq_rng   = 0x12345678;  // xorshift random
-static int32_t    seq_drone = 0;           // drone degree, changes once per tune
 static uint32_t   seq_pos   = 0;
 
 static uint32_t seqRand() {
@@ -372,23 +385,44 @@ static uint32_t seqRand() {
   return seq_rng;
 }
 
-// scale degree -> semitones (any degree, negative ok)
-//   A: ocarina 5-note scale 1 b3 5 6 (8)   B: major
-static int32_t seqSemis(int32_t degree, bool scaleB) {
-  static const int8_t five[4]  = { 0, 3, 7, 9 };
-  static const int8_t major[7] = { 0, 2, 4, 5, 7, 9, 11 };
-  const int32_t n = scaleB ? 7 : 4;
-  int32_t oct = degree >= 0 ? degree / n : -(( -degree + n - 1) / n);
-  int32_t idx = degree - oct * n;
-  return oct * 12 + (scaleB ? major[idx] : five[idx]);
-}
-
 static inline float semisToRatio(int32_t semis) {
   return exp2f((float)semis * (1.0f / 12.0f));
 }
 
-// one melody step (clock): the generator, the squares, the CV out and, in
-// melody mode, the ocarina
+// adaptive playing -> the ocarina's gesture parameters
+static void ocApplyNote(const ExprNote &e) {
+  oc.x_scoop      = e.scoop_cents;
+  oc.x_scoop_rate = e.scoop_ms > 0.0f ? 3.0f / (e.scoop_ms * 0.001f * OC_SR) : 0.01f;
+  oc.x_grace      = e.grace_cents;
+  oc.x_grace_n    = (uint32_t)(e.grace_ms * 0.001f * OC_SR);
+  oc.x_wobble     = e.wobble_cents;
+  oc.x_fall       = 0.0f;
+  oc.x_rel        = 1.0f / (0.020f * OC_SR);
+}
+static void ocApplyFall(const ExprFall &f) {
+  if (f.ms > 0.0f) {
+    oc.x_fall      = f.cents;
+    oc.x_fall_rate = 2.0f / (f.ms * 0.001f * OC_SR);
+    oc.x_rel       = 2.5f / (f.ms * 0.001f * OC_SR);     // breath fades with the fall
+  } else {
+    oc.x_fall      = 0.0f;
+    oc.x_fall_rate = 0.01f;
+    oc.x_rel       = 1.0f / (0.020f * OC_SR);
+  }
+}
+// the "secret" sparkle: rising broken tonic chord, two octaves, high up
+static void ocSparkle(float key_midi, bool minor) {
+  float base = key_midi;
+  while (base < 84.0f) base += 12.0f;
+  while (base >= 96.0f) base -= 12.0f;
+  static const int8_t maj[OC_SPARK_N] = { 0, 4, 7, 12, 16, 19, 24 };
+  static const int8_t mnr[OC_SPARK_N] = { 0, 3, 7, 12, 15, 19, 24 };
+  for (int i = 0; i < OC_SPARK_N; i++) oc.sp.hz[i] = ocHz(base + (minor ? mnr[i] : maj[i]));
+  oc.sp.req++;
+}
+
+// one melody step (clock): the generator, the chords, the squares, the CV
+// out and, in melody mode, the ocarina
 static void seqStep(uint16_t change_adc, bool scaleB) {
   // change: 0 (locked) ... 1 (always new)
   float p = (float)((int32_t)change_adc - 250) * (1.0f / (3700.0f - 250.0f));
@@ -396,35 +430,44 @@ static void seqStep(uint16_t change_adc, bool scaleB) {
   if(p > 1.0f)  p = 1.0f;
 
   const int32_t n = scaleB ? 7 : 4;
+  const int pos = mel.pos;                        // 0 ... 31 inside the tune
+  if(pos == 0){
+    zhTuneStart(zh, p);                           // progression, key change
+    if(zh.came_home || (p == 0.0f && (zh.tunes % 8) == 0))
+      ocSparkle(oc_key + (float)zh.key_off, !scaleB);
+  }
   const MelStep s = melStep(mel, p, n);
+  const ZChord &ch = zhChord(zh, pos, scaleB);
 
   // texture register: shifts every step, flips with the same change amount
   uint16_t bit = seq_reg >> 15;
   if((float)(seqRand() & 0xFFFF) < p * 0.5f * 65536.0f) bit ^= 1;
   seq_reg = (uint16_t)((seq_reg << 1) | bit);
   seq_pos++;
-  if((seq_pos & 31) == 0 && (seqRand() & 3) == 0 && p > 0.0f)   // drone moves sometimes
-    seq_drone = (int32_t)(seqRand() % 3);
 
   if(s.type == MEL_HOLD) return;                  // the note goes on
 
   if(s.type == MEL_REST){
     for(int i = 0; i < 5; i++) sq_TRS[i] = 3.0f;  // breath: only the drone stays
-    if(melody_mode) oc.gate = false;
+    if(melody_mode && oc.gate){
+      ocApplyFall(exprNoteOff(ex, millis()));
+      oc.gate = false;
+    }
     return;
   }
 
-  const int32_t mel_deg = s.degree;
-  const int32_t semis = seqSemis(mel_deg, scaleB);
+  const int32_t k = zh.key_off;
+  const int32_t rel = zhMelSemis(s.degree, ch, scaleB, (pos & 3) == 0);         // above the key
+  const int32_t semis = k + rel;
   const uint16_t r = seq_reg;
 
-  // voice ratios relative to the MAIN TUNE pitch
+  // voice ratios relative to the MAIN TUNE pitch: melody, chord, drone
   spreads[0] = semisToRatio(semis);                              // melody
-  spreads[1] = semisToRatio(semis - 12);                         // sub octave
-  spreads[2] = semisToRatio(seqSemis(mel_deg - (scaleB ? 2 : 1), scaleB));  // third / fourth below
-  spreads[3] = semisToRatio(seqSemis(mel_deg + (scaleB ? 4 : 2), scaleB));  // fifth above
-  spreads[4] = semisToRatio(semis + 12);                         // octave up
-  spreads[5] = semisToRatio(seqSemis(seq_drone, scaleB) - 12);   // drone
+  spreads[1] = semisToRatio(k + zhChordTone(ch, 0) - 12);        // chord root (bass)
+  spreads[2] = semisToRatio(k + zhChordTone(ch, 1));             // chord third
+  spreads[3] = semisToRatio(k + zhChordTone(ch, 2));             // chord fifth
+  spreads[4] = semisToRatio(semis + 12);                         // melody octave up
+  spreads[5] = semisToRatio(k - 12);                             // drone on the key
 
   // melody as 1 V/oct above the lowest note; the pitch knob adds the base
   seq_mel_volts = (float)semis * (1.0f / 12.0f);
@@ -439,15 +482,22 @@ static void seqStep(uint16_t change_adc, bool scaleB) {
     flt_TRS[i] = ((r >> (i + 6)) & 1) ? -3.0f : 3.0f;           // filter cap per voice on / off
   }
 
-  // the ocarina plays the tune: diatonic harmony a third below for the duet
+  // the ocarina plays the tune; duet: the chord tone below
   mel_semis = (float)semis;
-  mel_harm  = (float)(seqSemis(mel_deg - (scaleB ? 2 : 1), scaleB) - semis);
+  mel_harm  = (float)(zhChordToneBelow(ch, rel) - rel);
   if(melody_mode){
-    oc.midi = oc_key + mel_semis;
+    const float note = oc_key + mel_semis;
+    const ExprNote e = exprNoteOn(ex, millis(), note, s.slur && oc.gate);
+    ocApplyNote(e);
+    oc.midi = note;
     oc.harm = mel_harm;
     ocControl(oc);
+    if(s.slur && oc.gate){                        // slurred from the last note
+      if(e.scoop_cents != 0.0f) oc.slide++;
+    } else {
+      oc.tongue++;                                // tongued
+    }
     oc.gate = true;
-    if(!s.slur) oc.tongue++;                      // tongued, or slurred from the last note
   }
 }
 
@@ -531,12 +581,12 @@ void renderAudio() {
   } else {
     PORT->Group[PORTB].OUTSET.reg = 1ul << 31;
     if(!previous_trigger){          // check for edge
-      if(!melody_mode) oc.tongue++;   // tongue a new note
+      ext_edges++;                    // a new note (handled in loop: interpretation first)
       seq_steps_pending++;            // clock the melody / squares
     }
     previous_trigger=true;
   }
-  if(!melody_mode) oc.gate = previous_trigger;   // blow while the gate is held
+  ext_gate = previous_trigger;        // blow while the gate is held
 
   {
     float out = ocTick(oc);
@@ -637,12 +687,45 @@ void loop() {
     if(sample_pitch_jack < CV_UNPATCHED)                  // jack in use
       note += cvVolts(sample_pitch_jack) * 12.0f;         // 1 V/oct
     oc_key = note;
+    const uint32_t now = millis();
     if(melody_mode){
       oc.midi = note + mel_semis;
       oc.harm = mel_harm;
     } else {
-      oc.midi = note;
-      oc.harm = -7.0f;                                    // duet: a fifth below
+      // external notes: read the gate + note stream like a player would
+      static uint32_t edges_seen = 0;
+      static bool     ext_on = false;
+      static float    ext_note = 0.0f;
+      const uint32_t ed = ext_edges;
+      const bool     eg = ext_gate;
+      if(ed != edges_seen){                               // new gate: tongued note
+        edges_seen = ed;
+        ocApplyNote(exprNoteOn(ex, now, note, false));
+        ext_note = note;
+        oc.midi = note;
+        oc.harm = exprThirdBelow(ex, note) - note;        // duet: third below in the found key
+        ocControl(oc);
+        oc.gate = true;
+        oc.tongue++;
+        ext_on = true;
+      } else if(ext_on && eg && (note > ext_note + 0.5f || note < ext_note - 0.5f)){
+        const ExprNote e = exprNoteOn(ex, now, note, true);   // pitch change under the gate: slur
+        ocApplyNote(e);
+        ext_note = note;
+        oc.midi = note;
+        oc.harm = exprThirdBelow(ex, note) - note;
+        ocControl(oc);
+        if(e.scoop_cents != 0.0f) oc.slide++;
+      } else {
+        oc.midi = note;
+      }
+      if(ext_on && !eg){                                  // gate released
+        ocApplyFall(exprNoteOff(ex, now));
+        oc.gate = false;
+        ext_on = false;
+      }
+      if(exprSparkle(ex, now))                            // phrase came home: sparkle
+        ocSparkle(84.0f + (float)ex.key, false);
     }
   }
 

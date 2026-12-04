@@ -6,6 +6,8 @@
 // locked, never plays the same 3-note cell twice in a row and stays in range.
 #include "../IOCore/HimaliaSketch/ocarina.h"
 #include "../IOCore/HimaliaSketch/melody.h"
+#include "../IOCore/HimaliaSketch/zharm.h"
+#include "../IOCore/HimaliaSketch/expr.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -191,6 +193,103 @@ int main() {
             !(ns[i] == ns[i - 1] && ns[i - 1] == ns[i - 2])) cellrep++;
       CHECK(cellrep == 0, "3-note cell repeated %d times (change %.2f)", cellrep, ch);
     }
+  }
+  // ---------- adaptive playing: pitch gestures on the voice
+  {
+    printf("\ngestures (alto, note 88):\n");
+    auto pitchAt = [](const std::vector<float> &y, double t0, double t1) {
+      return 1200 * std::log2(freqZC(y, (unsigned)(t0 * OC_SR), (unsigned)(t1 * OC_SR)) / ocHz(88));
+    };
+    ocInit(o); o.model = OC_ALTO; o.midi = 88; ocControl(o);
+    o.x_scoop = -100; o.x_scoop_rate = 3.0f / (0.1f * OC_SR); o.x_wobble = 0;
+    o.gate = true; o.tongue++;
+    std::vector<float> y; render((unsigned)(0.6 * OC_SR), y);
+    const double early = pitchAt(y, 0.015, 0.030), late = pitchAt(y, 0.25, 0.30);
+    printf("  scoop -100 c / 100 ms: at 15-30 ms %+.0f c, at 250 ms %+.1f c\n", early, late);
+    CHECK(early < -35 && std::fabs(late) < 3, "scoop");
+    ocInit(o); o.model = OC_ALTO; o.midi = 88; ocControl(o);
+    o.x_grace = 200; o.x_grace_n = (uint32_t)(0.040f * OC_SR); o.x_wobble = 30;
+    o.gate = true; o.tongue++;
+    render((unsigned)(2.0 * OC_SR), y);
+    const double gr = pitchAt(y, 0.020, 0.038);
+    double lo = 1e9, hi = -1e9;
+    for (double t = 1.2; t < 1.9; t += 0.025) { const double c = pitchAt(y, t, t + 0.025); lo = std::min(lo, c); hi = std::max(hi, c); }
+    printf("  flick +200 c / 40 ms: %+.0f c;  wobble 30 c: %+.0f ... %+.0f c\n", gr, lo, hi);
+    CHECK(gr > 150 && gr < 230, "flick pitch");
+    CHECK(hi - lo > 35 && hi - lo < 110, "wobble depth");
+    o.x_fall = -120; o.x_fall_rate = 2.0f / (0.15f * OC_SR); o.x_rel = 2.5f / (0.15f * OC_SR);
+    o.gate = false;
+    std::vector<float> t; render((unsigned)(0.3 * OC_SR), t);
+    const double fall = 1200 * std::log2(freqZC(t, (unsigned)(0.05 * OC_SR), (unsigned)(0.09 * OC_SR)) / ocHz(88));
+    printf("  fall -120 c / 150 ms: at 50-90 ms %+.0f c, level %.3f\n", fall, rms(t, (unsigned)(0.05 * OC_SR), (unsigned)(0.09 * OC_SR)));
+    CHECK(fall < -40, "fall");
+  }
+  // ---------- adaptive playing: interpretation of gate + note
+  {
+    OcExpr x; exprInit(x);
+    uint32_t t = 1000;
+    // slow legato phrase in C major with a leap of a sixth
+    const float slow[] = { 72, 74, 76, 77, 79, 88, 84, 83, 84 };
+    ExprNote leapnote = {0,0,0,0,0};
+    for (int i = 0; i < 9; i++) {
+      const ExprNote e = exprNoteOn(x, t, slow[i], false);
+      if (i == 5) leapnote = e;
+      t += 520; exprNoteOff(x, t); t += 80;
+    }
+    printf("\ninterpretation: slow legato E %.2f, leap scoop %.0f c / %.0f ms, key %d\n", x.E, leapnote.scoop_cents, leapnote.scoop_ms, x.key);
+    CHECK(x.E > 0.5f && leapnote.scoop_cents < -50, "slow legato: scoop on the leap");
+    CHECK(x.key == 0, "key of a C major phrase");
+    // long last note -> fall, then a phrase gap ending on the tonic -> sparkle
+    exprNoteOn(x, t, 72, false); t += 1400;
+    const ExprFall f = exprNoteOff(x, t);
+    bool sp = false;
+    for (int k = 0; k < 40; k++) { t += 50; sp = sp || exprSparkle(x, t); }
+    printf("  long last note: fall %.0f c / %.0f ms; sparkle %s\n", f.cents, f.ms, sp ? "yes" : "no");
+    CHECK(f.cents < -60 && sp, "fall + sparkle at the end of a phrase");
+    // fast staccato run: little expression, no scoops
+    OcExpr y; exprInit(y);
+    t = 1000; int scoops = 0;
+    for (int i = 0; i < 32; i++) {
+      const ExprNote e = exprNoteOn(y, t, 79.0f + (float)((i * 7) % 12), false);
+      if (i > 8 && e.scoop_cents != 0) scoops++;
+      t += 50; exprNoteOff(y, t); t += 60;
+    }
+    printf("  fast staccato: E %.2f, scoops after warm-up %d\n", y.E, scoops);
+    CHECK(y.E < 0.05f && scoops == 0, "fast run stays plain");
+    // G major phrase -> key 7; thirds below in C
+    OcExpr g; exprInit(g); t = 1000;
+    const float gm[] = { 67, 71, 74, 72, 71, 69, 66, 67, 74, 79, 78, 79 };
+    for (float n : gm) { exprNoteOn(g, t, n, false); t += 300; exprNoteOff(g, t); t += 100; }
+    CHECK(g.key == 7, "key of a G major phrase (got %d)", g.key);
+    CHECK(exprThirdBelow(x, 76) == 72 && exprThirdBelow(x, 74) == 71, "diatonic thirds below in C");
+  }
+  // ---------- Zelda harmony: melody fits the chords, keys move and come home
+  {
+    for (int sb = 0; sb < 2; sb++) {
+      ZHarm h; zhInit(h); Melody m; melInit(m);
+      int clashes = 0, offmode = 0, moves = 0, homes = 0, maxoff = 0;
+      for (int step = 0; step < 32 * 60; step++) {
+        const int pos = m.pos;
+        if (pos == 0) { const int before = h.key_off; zhTuneStart(h, 0.6f); if (h.key_off != before && h.key_off) moves++; if (h.came_home) homes++; }
+        const MelStep st = melStep(m, 0.4f, sb ? 7 : 4);
+        if (st.type != MEL_NOTE) continue;
+        const ZChord &c = zhChord(h, pos, sb != 0);
+        const int s = zhMelSemis(st.degree, c, sb != 0, (pos & 3) == 0);
+        for (int i = 0; (pos & 3) == 0 && i < 3; i++) {
+          const int d = zhMod12(s - zhChordTone(c, i));
+          if (d == 1 || d == 11) clashes++;
+        }
+        if (sb) { bool in = false; for (int i = 0; i < 7; i++) if (zhMod12(s) == ZH_MODES[c.mode][i]) in = true; if (!in) offmode++; }
+        maxoff = std::max(maxoff, std::abs(h.key_off));
+      }
+      printf("\nharmony %s: m2 clashes on strong steps %d, notes outside the mode %d, key moves %d, home %d, max offset %d\n",
+             sb ? "major" : "5-note", clashes, offmode, moves, homes, maxoff);
+      CHECK(offmode == 0 && moves > 3 && homes > 3 && maxoff <= 5, "harmony %d", sb);
+      CHECK(clashes == 0, "melody clashes with chords on strong steps");
+    }
+    ZHarm h; zhInit(h);
+    for (int i = 0; i < 20; i++) zhTuneStart(h, 0.0f);
+    CHECK(h.key_off == 0 && h.prog == 0, "locked: home key, one progression");
   }
   printf("\n%s (%d failures)\n", fails ? "FAILED" : "all checks passed", fails);
   return fails ? 1 : 0;

@@ -3,8 +3,8 @@
 Branch: `himalia-ocarina-beta` (schoon vanaf `main`). `main` blijft de
 resonator-lijn, `himalia-strings-beta` de strijkers.
 
-Firmware: `firmware/Himalia_ocarina_v0.3.0-beta.uf2` (door CI gebouwd, ook bij
-de release `ocarina-v0.3.0-beta`). Flashen zoals altijd: dubbel op reset, het
+Firmware: `firmware/Himalia_ocarina_v0.4.0-beta.uf2` (door CI gebouwd, ook bij
+de release `ocarina-v0.4.0-beta`). Flashen zoals altijd: dubbel op reset, het
 .uf2-bestand op de USB-schijf `Himalia` zetten.
 
 ## Idee
@@ -88,6 +88,53 @@ terugkoppeling, FIR, nagalmtijd, demping) zijn eigen waarden, op het gevoel
 van die games afgesteld. Gemeten nagalm (host-test): GameCube ~1,5 / 2 s,
 Wii ~2,3 ... 3 s, SNES-echo lang ~1,6 s.
 
+## Adaptief spelen (v0.4)
+
+De ocarina leest je gewone gate- en note-stroom (van de jacks of van de eigen
+melodiegenerator) zoals een speler in de game met de stick zou spelen. Er is
+geen klokingang: tempo en karakter komen uit de gates zelf. Dezelfde frase
+klinkt altijd hetzelfde.
+
+- **Tempo en karakter**: het gemiddelde tijdsverschil tussen noten en de
+  gate-lengte (legato) geven de expressie E (0 ... 1). Langzaam en gebonden
+  spelen geeft veel expressie, snelle staccato-loopjes bijna niets.
+- **Inbuigen**: een sprong omhoog van een kwart of meer begint 35 ... 105 cent
+  te laag en buigt in 40 ... 130 ms naar de noot. Een gebonden sprong
+  (toonhoogte verandert terwijl de gate hoog blijft) glijdt erin.
+- **Flick**: elke tweede frase begint, als het expressief is, met een snelle
+  hele-toonsvoorslag van boven (30 ... 50 ms).
+- **Wiebel-vibrato**: aangehouden noten krijgen na ~0,3 s een toonhoogte-
+  vibrato van 12 ... 40 cent bovenop de ademvibrato.
+- **Afval**: een lange laatste noot (langer dan het tempo) zakt bij het
+  loslaten 40 ... 150 cent weg terwijl de adem uitsterft.
+- **Toonsoort**: uit de laatste noten (toonklassen-histogram, Krumhansl-
+  Kessler-profiel). Het duet speelt daarmee een diatonische terts eronder.
+- **"Geheim"-glinster**: een frase van 8+ noten met een sprong van een kwint
+  of meer die op de grondtoon eindigt, krijgt een opgaande gebroken akkoord-
+  glinster van belletjes (eigen figuur, geen kopie). Hooguit eens per 20 s.
+
+## Zelda-harmonie in de melodiegenerator (v0.4)
+
+Elk deuntje (32 stappen) krijgt een akkoordschema, één akkoord per 4
+stappen, met de wendingen die Zelda-muziek typeren (zonder iets te citeren):
+
+- majeur (A/B squares = B): bVI – bVII – I-slotwending, mineur iv in majeur,
+  chromatische mediant I – bIII, de Lydische lift I – II;
+- 5-toons (A): i – bVII – bVI – bVII, met soms een majeur slotakkoord.
+
+De melodie volgt het akkoord: in majeur krijgt elk akkoord zijn modus
+(Aeolisch bij geleende akkoorden, Lydisch bij II, Mixolydisch bij bVII); op
+de sterke stappen schuift een noot die een halve toon naast een akkoordtoon
+ligt erop. De squares spelen nu melodie, akkoordgrondtoon, terts, kwint,
+melodie-octaaf en een bourdon op de toonsoort. Het duet speelt de akkoordtoon
+eronder.
+
+**Toonsoortwissels**: aan het begin van een deuntje kan de toonsoort
+verschuiven (kleine terts omhoog, grote terts omlaag, hele toon, naar de
+kwart) en na een of twee deuntjes weer thuiskomen. Bij thuiskomen klinkt de
+glinster. SPREAD links = vast: één schema, geen wissels (dan elke 8 deuntjes
+een glinster).
+
 ## Eigen melodieën (melodiemodus, BIT aan)
 
 Elke trigger is één stap. Een deuntje is vier zinnen van acht stappen in de
@@ -118,7 +165,13 @@ lange, zingende noten met vibrato; snel klokken geeft vlotte getongde loopjes.
 - boventonen bij de zoete klank: 2e ≈ −46 ... −58 dB, 3e ≈ −33 dB;
 - aanspreken 30 ... 55 ms (bas laag het traagst), stopt binnen 20 ms na de gate;
 - galm blijft begrensd en sterft uit in ~5 s;
-- melodie: vast = exact herhalend per 32 stappen, nooit een herhaalde drie-noten-cel.
+- melodie: vast = exact herhalend per 32 stappen, nooit een herhaalde drie-noten-cel;
+- gebaren: inbuigen −100 cent is na 250 ms weer zuiver (+0,8 cent), flick +155 cent,
+  wiebel ±42 cent (30 cent + adem), afval −150 cent na 50–90 ms;
+- interpretatie: langzaam legato E 0,83 met inbuiging op de sprong; snel staccato
+  E 0,00 zonder gebaren; toonsoort C en G majeur goed herkend;
+- harmonie: geen halve-toons-botsingen met akkoordtonen op sterke stappen,
+  toonsoort hooguit 4 halve tonen weg en komt altijd terug.
 
 ## Bekend / nog niet
 

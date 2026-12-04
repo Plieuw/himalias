@@ -146,3 +146,12 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
 - console reverbs, one per model (A/B sample side = on / off), all at 32 kHz:
   SNES S-DSP echo emulation (EDL, EFB, EVOL, 8-tap FIR), GameCube-style and
   Wii-style reverbs, presets tuned towards the Zelda games of each console
+
+## ocarina 0.4.0-beta
+- adaptive playing (expr.h) from gate + note only: pace and legato -> expressiveness;
+  scoops into upward leaps, slides on slurred leaps, flick grace notes, stick-wobble
+  vibrato on held notes, falls on long last notes; key finding for the duet third
+- Zelda-style harmony (zharm.h): chord progressions with modal mixture (bVI-bVII-I,
+  iv), chromatic mediants, Lydian II; melody follows each chord's mode; key changes
+  that come home; squares play the chords
+- "secret" sparkle (own rising broken-chord bell figure) when a phrase / key comes home
