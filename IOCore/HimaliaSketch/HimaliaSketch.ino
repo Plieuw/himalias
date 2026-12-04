@@ -27,7 +27,10 @@
 //   - DIGITAL NOISE OUT (PA22) .... 5 ms trigger on every ocarina note (tongued or slurred)
 //   - LED CLK ..................... on while the ocarina sounds
 //   - ANALOG NOISE OUT, noise mix knob, CV IN NOISE FILTER, comparator: analog
-//     hardware, untouched by the firmware; DIGITAL NOISE TRIGGER IN: unused
+//     hardware, untouched by the firmware
+//   - DIGITAL NOISE TRIGGER IN .... PHRASE: ends the phrase (sparkle if it came home), the
+//                                   next note starts a new one; melody mode: breath + the
+//                                   tune starts again from step 1 (sync to your pattern)
 //
 //  SQUARES section = the accompaniment, always in the ocarina's key
 //   - SQUARES MAIN TUNE knob ...... octave under the ocarina: -3, -2, -1, 0 (4 detents)
@@ -48,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.5.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.6.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -73,6 +76,8 @@ ZHarm             zh;
 OcExpr            ex;
 volatile bool     ext_gate  = false;       // trigger in / button held (from the audio interrupt)
 volatile uint32_t ext_edges = 0;           // trigger rising edges
+volatile uint32_t phrase_edges = 0;        // PHRASE trigger in (digital noise trigger in)
+volatile uint8_t  phrase_pin = 0;          // 0 = not seen yet, 1 = PB22, 2 = PA27
 volatile bool     melody_mode = false;     // BIT switch
 static float      mel_semis = 0.0f;        // melody note above the key (melody mode)
 static float      mel_harm  = -7.0f;       // duet harmony interval
@@ -314,6 +319,8 @@ void setup() {
   pinMode(PB17,INPUT_PULLUP); // 8Bit or sample Button
   pinMode(PB16,INPUT_PULLUP); // Manual Trigger
   pinMode(PB23,INPUT_PULLUP); // Manual Trigger
+  pinMode(PB22,INPUT_PULLUP); // DIGITAL NOISE TRIGGER IN: one of these two (see renderAudio)
+  pinMode(PA27,INPUT_PULLUP);
 
   ocInit(oc);
   ocControl(oc);
@@ -644,6 +651,34 @@ void renderAudio() {
   }
   ext_gate = previous_trigger;        // blow while the gate is held
 
+  // PHRASE trigger: the DIGITAL NOISE TRIGGER IN jack. The factory firmware
+  // never read it, so its pin is not documented; it is one of the two free
+  // digital inputs next to the sample trigger (PB22 / PA27). Both are
+  // watched: the idle level is learned in the first 100 ms, a change that
+  // lasts 1 ms is a trigger, and a pin that toggles by itself (more than 30
+  // times in a second) is switched off.
+  {
+    static uint32_t t = 0;
+    static bool     idle[2], dead[2] = { false, false };
+    static uint16_t cnt[2] = { 0, 0 };
+    static uint32_t since[2] = { 0, 0 }, burst[2] = { 0, 0 }, burst_t[2] = { 0, 0 };
+    const bool lv[2] = { (PORT->Group[PORTB].IN.reg & (1ul << 22)) != 0,
+                         (PORT->Group[PORTA].IN.reg & (1ul << 27)) != 0 };
+    if(t < 4762){ idle[0] = lv[0]; idle[1] = lv[1]; t++; }
+    else for(int k = 0; k < 2; k++){
+      if(dead[k]) continue;
+      since[k]++;
+      if(lv[k] != idle[k]){ if(cnt[k] < 60000) cnt[k]++; } else cnt[k] = 0;
+      if(cnt[k] == 48 && since[k] > 2380){              // 1 ms on, 50 ms after the last one
+        since[k] = 0;
+        phrase_edges++;
+        phrase_pin = (uint8_t)(k + 1);
+        if(audio_tick - burst_t[k] > 47619){ burst_t[k] = audio_tick; burst[k] = 0; }
+        if(++burst[k] > 30) dead[k] = true;
+      }
+    }
+  }
+
   {
     float out = ocTick(oc);
 
@@ -793,6 +828,24 @@ void loop() {
       if(exprSparkle(ex, now))                            // phrase came home: sparkle
         ocSparkle(84.0f + (float)ex.key, false);
     }
+
+    // PHRASE trigger in: the phrase ends here, the next note starts a new one.
+    // Melody mode: take a breath and start the tune from its first step
+    // (sync the tune to your sequencer's bar / pattern).
+    static uint32_t phrase_seen = 0;
+    if(phrase_edges != phrase_seen){
+      phrase_seen = phrase_edges;
+      if(melody_mode){
+        mel.pos = 0;
+        if(oc.gate){ ocApplyFall(exprNoteOff(ex, now)); oc.gate = false; }
+        for(int i = 0; i < 5; i++) sq_TRS[i] = 3.0f;
+      }
+      if(exprPhrase(ex, now))
+        {
+          const bool scaleB = !(PORT->Group[PORTA].IN.reg & (1ul << 21));
+          ocSparkle(melody_mode ? oc_key + (float)zh.key_off : 84.0f + (float)ex.key, melody_mode && !scaleB);
+        }
+    }
   }
 
   // -----------------------------------------------------------------
@@ -858,7 +911,9 @@ void loop() {
     Serial.print(" x ");       Serial.print(oc.cv_mul, 2);
     Serial.print("  squares oct "); Serial.print(sq_oct);
     Serial.print("  key "); Serial.print(ex.key);
-    Serial.print("  wind "); Serial.println(oc.wind, 2);
+    Serial.print("  wind "); Serial.print(oc.wind, 2);
+    Serial.print("  phrase_in "); Serial.print(phrase_pin == 1 ? "PB22" : (phrase_pin == 2 ? "PA27" : "-"));
+    Serial.print(" x"); Serial.println(phrase_edges);
   }
 
 

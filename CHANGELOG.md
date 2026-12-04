@@ -165,3 +165,9 @@ Tabellen: 56_BookOfWaves, acid, acidvoicewt, HarmonicSeries, Special_K, Spectral
 - squares always in the ocarina's key: MAIN TUNE knob = octave below (4 detents),
   CV = transpose; when you play yourself they harmonize your notes in the key they hear
 - melody pitch CV output removed (the analog out is the wind now)
+
+## ocarina 0.6.0-beta
+- DIGITAL NOISE TRIGGER IN = PHRASE: ends the phrase (sparkle if it came home), the next
+  note starts a new one; melody mode: breath + tune restarts at step 1 (sync to a pattern)
+- the jack's pin is undocumented: PB22 and PA27 are both watched (idle level learned at
+  power-up, self-toggling pins switched off); the serial monitor shows which one fired

@@ -3,8 +3,8 @@
 Branch: `himalia-ocarina-beta` (schoon vanaf `main`). `main` blijft de
 resonator-lijn, `himalia-strings-beta` de strijkers.
 
-Firmware: `firmware/Himalia_ocarina_v0.5.0-beta.uf2` (door CI gebouwd, ook bij
-de release `ocarina-v0.5.0-beta`). Flashen zoals altijd: dubbel op reset, het
+Firmware: `firmware/Himalia_ocarina_v0.6.0-beta.uf2` (door CI gebouwd, ook bij
+de release `ocarina-v0.6.0-beta`). Flashen zoals altijd: dubbel op reset, het
 .uf2-bestand op de USB-schijf `Himalia` zetten.
 
 ## Idee
@@ -46,6 +46,7 @@ het paneel heeft één rol.
 | CLOCK RATE knop | adem / dynamiek: zacht ... luid (midden = zuiver) |
 | CV IN RATE jack | adem- / velocity-CV, 0 ... +10 V = zacht ... vol |
 | SAMPLE/HOLD CV OUT | **WIND**: vloeiende random modulatie (sample & hold met slew), ±5 V. Bij elke noot een nieuwe windvlaag die in een half tempo (uit je gates) toe-glijdt; speelt er niets, dan langzaam drijvende vlagen. Dezelfde wind waait ook intern: vlagen op de ademruis (meer aan de luchtige kant van SAMPLE SELECT) en een vleugje op de adem (±4 cent). Patch hem naar een filter, VCA of pan en alles ademt mee |
+| DIGITAL NOISE TRIGGER IN | **FRASE** (v0.6): hier eindigt de frase (met glinster als hij op de grondtoon thuiskwam), de volgende noot begint een nieuwe (flick, expressie). Melodiemodus: de ocarina haalt adem en het deuntje begint opnieuw bij stap 1, zo loopt het gelijk met de maat of het patroon van je sequencer. Patch bv. een klokdeler (÷8, ÷16) of de reset/EOC van je sequencer |
 | DIGITAL NOISE OUT | 5 ms trigger bij elke ocarinanoot (getongd of gebonden), in beide modi |
 | LED CLK | aan zolang de ocarina klinkt |
 
@@ -62,7 +63,13 @@ het paneel heeft één rol.
 De melodie-CV-uitgang van v0.1–v0.4 is vervallen: de S&H CV OUT is nu de wind.
 ANALOG NOISE OUT, de ruismix-knop, CV IN NOISE FILTER en de comparator zijn
 puur analoge hardware en werken zoals altijd (de firmware raakt ze niet).
-De DIGITAL NOISE TRIGGER IN wordt (nog) niet gebruikt.
+De fabrieksfirmware las de DIGITAL NOISE TRIGGER IN nooit uit, dus de pin is
+niet gedocumenteerd. v0.6 luistert op de twee vrije digitale ingangen naast de
+sample-trigger (PB22 en PA27): de ruststand wordt bij opstarten geleerd, een
+pin die vanzelf blijft schakelen wordt uitgezet. De seriële monitor (115200
+baud) toont `phrase_in PB22` of `PA27` en het aantal triggers zodra hij er
+een ziet. Reageert de jack niet, dan zit hij op een andere pin: laat het
+weten.
 
 ## Modellen (RATCHET)
 

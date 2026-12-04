@@ -256,6 +256,18 @@ int main() {
     for (int k = 0; k < 40; k++) { t += 50; sp = sp || exprSparkle(x, t); }
     printf("  long last note: fall %.0f c / %.0f ms; sparkle %s\n", f.cents, f.ms, sp ? "yes" : "no");
     CHECK(f.cents < -60 && sp, "fall + sparkle at the end of a phrase");
+    // PHRASE trigger: closes the phrase now and makes the next note a phrase start
+    {
+      OcExpr q; exprInit(q); uint32_t tq = 1000;
+      const float ph[] = { 72, 79, 76, 84, 83, 79, 77, 74, 72 };
+      for (float n : ph) { exprNoteOn(q, tq, n, false); tq += 450; exprNoteOff(q, tq); tq += 50; }
+      const bool spq = exprPhrase(q, tq);
+      const int before = q.phrases;
+      exprNoteOn(q, tq + 10, 74, false);
+      printf("  phrase trigger: sparkle %s, next note starts phrase %s\n", spq ? "yes" : "no", q.phrase_notes == 1 && q.phrases == before ? "yes" : "no");
+      CHECK(spq && q.phrase_notes == 1, "phrase trigger");
+      CHECK(!exprPhrase(q, tq + 20), "phrase trigger: no second sparkle right away");
+    }
     // fast staccato run: little expression, no scoops
     OcExpr y; exprInit(y);
     t = 1000; int scoops = 0;

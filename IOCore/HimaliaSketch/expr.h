@@ -36,7 +36,7 @@ struct OcExpr {
   uint32_t last_on, last_off;
   float    pace, legato, E;          // seconds, ratio, 0 ... 1
   float    last_note;
-  bool     has_last, gate, phrase_open;
+  bool     has_last, gate, phrase_open, force_start;
   int      phrase_notes, phrases;
   int      max_up_leap;               // largest upward leap in the phrase
   float    hist[12];
@@ -50,7 +50,7 @@ static inline int   exprPc(float midi) { int n = (int)(midi + 0.5f + 1200.0f); r
 
 static void exprInit(OcExpr &x) {
   x.last_on = x.last_off = 0; x.pace = 0.4f; x.legato = 0.7f; x.E = 0.5f;
-  x.last_note = 0; x.has_last = false; x.gate = false; x.phrase_open = false;
+  x.last_note = 0; x.has_last = false; x.gate = false; x.phrase_open = false; x.force_start = false;
   x.phrase_notes = 0; x.phrases = 0; x.max_up_leap = 0;
   for (int i = 0; i < 12; i++) x.hist[i] = 0;
   x.key = 0; x.last_sparkle = 0; x.sparkle_ok = true;
@@ -76,7 +76,8 @@ static inline bool exprIsPhraseGap(const OcExpr &x, uint32_t gap_ms) {
 // a new note (tongued, or slurred = pitch change while the gate is held)
 static ExprNote exprNoteOn(OcExpr &x, uint32_t now, float midi, bool slur) {
   ExprNote o = { 0, 0, 0, 0, 0 };
-  bool phrase_start = !x.has_last;
+  bool phrase_start = !x.has_last || x.force_start;
+  x.force_start = false;
   if (x.has_last && !slur) {
     const float ioi = (float)(now - x.last_on) * 0.001f;
     if (ioi > 0.03f && ioi < 3.0f) {
@@ -134,11 +135,10 @@ static ExprFall exprNoteOff(OcExpr &x, uint32_t now) {
   return f;
 }
 
-// call regularly: true once when a phrase ended on the tonic after a real
-// phrase (8+ notes with a leap of a fifth or more), at most every 20 s
-static bool exprSparkle(OcExpr &x, uint32_t now) {
-  if (x.gate || !x.phrase_open || !x.has_last) return false;
-  if (!exprIsPhraseGap(x, now - x.last_off)) return false;
+// phrase end: true once when a phrase ended on the tonic after a real phrase
+// (8+ notes with a leap of a fifth or more), at most every 20 s
+static inline bool exprClosePhrase(OcExpr &x, uint32_t now) {
+  if (!x.phrase_open || !x.has_last) return false;
   x.phrase_open = false;
   x.phrases++;
   const bool tonic = exprPc(x.last_note) == x.key;
@@ -148,6 +148,20 @@ static bool exprSparkle(OcExpr &x, uint32_t now) {
     return true;
   }
   return false;
+}
+
+// call regularly: closes the phrase after a rest
+static bool exprSparkle(OcExpr &x, uint32_t now) {
+  if (x.gate || !x.phrase_open || !x.has_last) return false;
+  if (!exprIsPhraseGap(x, now - x.last_off)) return false;
+  return exprClosePhrase(x, now);
+}
+
+// PHRASE trigger (digital noise trigger in): the phrase ends here, the next
+// note starts a new one. Returns true when the ending earns the sparkle.
+static inline bool exprPhrase(OcExpr &x, uint32_t now) {
+  x.force_start = true;
+  return exprClosePhrase(x, now);
 }
 
 // duet: the diatonic third below a note in the found key
