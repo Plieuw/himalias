@@ -51,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.9.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.10.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -791,6 +791,8 @@ static uint32_t echo_t = 0;
 static uint8_t  echo_i = 0, echo_nt = 0;
 static uint32_t echo_taps[3];
 static uint32_t echo_phrase_seen = 0;
+static bool     game_on = false;         // off = a plain ocarina, nothing to copy
+static uint32_t last_phrase_t = 0;       // double tap on PHRASE = game on / off
 static const uint16_t ECHO_AT[3]  = { 0, 400, 800 };   // ms, the motif
 static const float    ECHO_SEMI[3] = { 0.0f, 4.0f, 7.0f };   // major triad
 
@@ -828,7 +830,7 @@ void loop() {
     oc.model = model;
     ocClear(oc);
     ocSparkle(84.0f + 2.0f * (float)model, (model & 1) != 0);   // "item get": each model its own fanfare
-    blink_left = 2 * heartCount();                             // show the hearts
+    if(game_on) blink_left = 2 * heartCount();                 // show the hearts (game mode)
     __enable_irq();
   }
 
@@ -896,9 +898,20 @@ void loop() {
         secretFound(84.0f + (float)ex.key, false);
 
       // echo challenge: a phrase trigger starts it
-      if(echo == 0 && phrase_edges != echo_phrase_seen){
+      if(phrase_edges != echo_phrase_seen){
         echo_phrase_seen = phrase_edges;
-        echo = 1; echo_t = now; echo_i = 0; echo_nt = 0;
+        if(now - last_phrase_t < 600){                    // double tap: game on / off
+          game_on = !game_on;
+          last_phrase_t = 0;
+          echo = 0;
+          digitalWrite(PA23, game_on ? HIGH : LOW);
+          blink_left = 0;
+        } else {
+          last_phrase_t = now;
+          if(game_on && echo == 0){                       // single tap: sing the motif
+            echo = 1; echo_t = now; echo_i = 0; echo_nt = 0;
+          }
+        }
       }
       if(echo == 1){                                      // the module sings
         while(echo_i < 3 && now - echo_t >= ECHO_AT[echo_i]){
