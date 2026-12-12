@@ -1,10 +1,5 @@
 # Changelog
 
-## Ocarina v0.10.0-beta
-
-- **Spel is nu uit tot je het aanzet:** dubbel tikken op de PHRASE-ingang (twee tikken binnen 0,6 s) zet het spel aan of uit. PA23 brandt zolang het spel aan staat. Met het spel uit speelt de ocarina gewoon, zonder te wachten.
-- **Eenvoudiger:** een enkele PHRASE-tik met het spel aan zingt het motief; daarna kopieer je het ritme. Hartjes knipperen alleen in spelmodus.
-
 ## Ocarina v0.9.0-beta
 
 - **Echo-uitdaging (zoals Wind's Requiem):** na een PHRASE-trigger zingt de ocarina een motief van drie noten (vaste maat, grondtoon + grote drieklank). Kopieer het ritme met de trigger. Binnen ±140 ms per tik is het een geheim, en dus een hart.
