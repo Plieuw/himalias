@@ -1,9 +1,5 @@
 # Changelog
 
-## Ocarina v0.9.0-beta
-
-- **Echo-uitdaging (zoals Wind's Requiem):** na een PHRASE-trigger zingt de ocarina een motief van drie noten (vaste maat, grondtoon + grote drieklank). Kopieer het ritme met de trigger. Binnen ±140 ms per tik is het een geheim, en dus een hart.
-
 ## Ocarina v0.8.0-beta
 
 - **Hartjes:** elke gevonden geheim-sparkle telt mee. Elke 5 geheimen geeft een hart erbij (3 bij start, maximaal 12). Bij een modelwissel knippert PA23 zoveel keer als je hartjes hebt.

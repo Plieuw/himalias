@@ -51,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.9.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.8.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -783,17 +783,6 @@ static void heartBlink() {                               // called from loop(), 
   digitalWrite(PA23, (blink_left & 1) ? HIGH : LOW);     // last step leaves it off
 }
 
-// ---- echo challenge (Wind's Requiem style): after a phrase trigger the module
-// sings a three-note motif; you copy its rhythm on the trigger. Good copy =
-// a secret and a heart.
-static uint8_t  echo = 0;                 // 0 idle, 1 sing, 2 listen
-static uint32_t echo_t = 0;
-static uint8_t  echo_i = 0, echo_nt = 0;
-static uint32_t echo_taps[3];
-static uint32_t echo_phrase_seen = 0;
-static const uint16_t ECHO_AT[3]  = { 0, 400, 800 };   // ms, the motif
-static const float    ECHO_SEMI[3] = { 0.0f, 4.0f, 7.0f };   // major triad
-
 void loop() {
   // "Fairy" chime on power-up: the start screen of every game
   static bool booted = false;
@@ -861,7 +850,6 @@ void loop() {
       const bool     eg = ext_gate;
       if(ed != edges_seen){                               // new gate: tongued note
         edges_seen = ed;
-        if(echo == 2 && echo_nt < 3) echo_taps[echo_nt++] = now;   // a copy-tap
         ocApplyNote(exprNoteOn(ex, now, note, false));
         ext_note = note;
         oc.midi = note;
@@ -894,39 +882,7 @@ void loop() {
       }
       if(exprSparkle(ex, now))                            // phrase came home: sparkle
         secretFound(84.0f + (float)ex.key, false);
-
-      // echo challenge: a phrase trigger starts it
-      if(echo == 0 && phrase_edges != echo_phrase_seen){
-        echo_phrase_seen = phrase_edges;
-        echo = 1; echo_t = now; echo_i = 0; echo_nt = 0;
-      }
-      if(echo == 1){                                      // the module sings
-        while(echo_i < 3 && now - echo_t >= ECHO_AT[echo_i]){
-          if(oc.gate){ ocApplyFall(exprNoteOff(ex, now)); oc.gate = false; }
-          ocApplyNote(exprNoteOn(ex, now, note + ECHO_SEMI[echo_i], false));
-          oc.midi = note + ECHO_SEMI[echo_i];
-          ocControl(oc);
-          oc.gate = true; oc.tongue++;
-          echo_i++;
-        }
-        if(echo_i == 3 && now - echo_t >= 800 + 300){     // last note rings, then silence
-          if(oc.gate){ ocApplyFall(exprNoteOff(ex, now)); oc.gate = false; }
-          echo = 2; echo_t = now; echo_nt = 0;             // your turn
-        }
-      } else if(echo == 2){                               // you copy the rhythm
-        bool done = (echo_nt == 3);
-        if(done){
-          const int32_t d1 = (int32_t)(echo_taps[1] - echo_taps[0]) - 400;
-          const int32_t d2 = (int32_t)(echo_taps[2] - echo_taps[1]) - 400;
-          if(d1 > -140 && d1 < 140 && d2 > -140 && d2 < 140)
-            secretFound(84.0f + (float)ex.key, true);      // copied: a secret and a heart
-          echo = 0;
-        } else if(now - echo_t > 4000){                    // too slow: no point
-          echo = 0;
-        }
-      }
     }
-
 
     // PHRASE trigger in: the phrase ends here, the next note starts a new one.
     // Melody mode: take a breath and start the tune from its first step
