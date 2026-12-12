@@ -51,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.8.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.11.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -411,6 +411,7 @@ volatile uint32_t audio_tick = 0;          // counts 48 kHz audio ticks
 //  Generative sequencer state
 //
 volatile uint32_t seq_steps_pending = 0;   // set by the audio interrupt on each trigger
+volatile uint32_t last_ext_tick = 0;        // audio tick of the last clock or gate edge
 // Wind modulation on the analog noise out (DAC0), +-5 V.
 // Output stage (schematic): Vout = DAC volts x 3.397 - 6.05 V
 //   -> 0 V at DAC code ~2210, ~365 codes per volt. Fine tune here if needed.
@@ -674,6 +675,7 @@ void renderAudio() {
     if(!previous_trigger){          // check for edge
       ext_edges++;                    // a new note (handled in loop: interpretation first)
       seq_steps_pending++;            // clock the melody / squares
+      last_ext_tick = audio_tick;     // something is patched: no autopilot
     }
     previous_trigger=true;
   }
@@ -800,8 +802,16 @@ void loop() {
   }
 
   // BIT switch: melody mode
+  // AUTOPILOT: nothing patched into the clock jack for 3 s -> the ocarina
+  // plays its own tune at 2 steps per second. Plug it in and it plays.
+  static uint32_t auto_tick = 0;
+  const bool autopilot = (audio_tick - last_ext_tick) > 3u * 48000u;
+  if(autopilot && audio_tick - auto_tick >= 24000u){
+    auto_tick = audio_tick;
+    __disable_irq(); seq_steps_pending++; __enable_irq();
+  }
   {
-    const bool mm = !(PORT->Group[PORTB].IN.reg & (1ul << 17));
+    const bool mm = autopilot || !(PORT->Group[PORTB].IN.reg & (1ul << 17));
     if(mm != melody_mode){
       melody_mode = mm;
       oc.gate = false;

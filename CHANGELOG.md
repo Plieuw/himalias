@@ -1,5 +1,10 @@
 # Changelog
 
+## Ocarina v0.11.0-beta
+
+- **Autopilot:** zit er niets in de klok-ingang, dan speelt de ocarina na 3 s vanzelf een melodie, twee stappen per seconde. Patch je een klok of gate, dan speelt hij op jouw ritme. Het BIT-schakelaar blijft zoals het was.
+- Het echo-spel en de dubbeltik zijn eruit: teruggedraaid naar v0.8, plus de autopilot.
+
 ## Ocarina v0.8.0-beta
 
 - **Hartjes:** elke gevonden geheim-sparkle telt mee. Elke 5 geheimen geeft een hart erbij (3 bij start, maximaal 12). Bij een modelwissel knippert PA23 zoveel keer als je hartjes hebt.
