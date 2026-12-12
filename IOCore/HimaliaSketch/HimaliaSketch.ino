@@ -336,6 +336,28 @@ void setup() {
   seqStep(0, false);   // start the squares with a defined pattern
   melInit(mel);        // ... and the tune from its first step
 
+#ifndef HIMALIA_NO_CMCC
+  // Instruction cache (CMCC). The audio interrupt runs from flash; without the
+  // cache every fetch waits for the flash wait states. Invalidate, then enable.
+  CMCC->MAINT0.bit.INVALL = 1;
+  CMCC->CTRL.bit.CEN = 1;
+#endif
+
+#ifdef HIMALIA_DAC_EVENT_CLOCK
+  // Hardware sample clock (EXPERIMENTAL, not yet tested on a board): TC4 match
+  // 0 is routed through the event system to the DAC start inputs, so both DAC
+  // channels convert exactly on the timer. The ISR then only computes the next
+  // sample, which removes the interrupt latency from the output (a fixed
+  // one-sample delay instead).
+  MCLK->APBBMASK.reg |= MCLK_APBBMASK_EVSYS;
+  TC4->COUNT8.EVCTRL.reg = TC_EVCTRL_MCEO0;                   // match 0 -> event out
+  EVSYS->USER.reg = EVSYS_USER_CHANNEL(1) | EVSYS_USER_USER(EVSYS_ID_USER_DAC_START_0);
+  EVSYS->Channel[0].CHANNEL.reg = EVSYS_CHANNEL_EVGEN(EVSYS_ID_GEN_TC4_MCX_0) |
+                                  EVSYS_CHANNEL_PATH_SYNCHRONOUS;
+  EVSYS->USER.reg = EVSYS_USER_CHANNEL(1) | EVSYS_USER_USER(EVSYS_ID_USER_DAC_START_1);
+  DAC->EVCTRL.reg = DAC_EVCTRL_STARTEI0 | DAC_EVCTRL_STARTEI1;
+#endif
+
   // create Time for AudioSamples
   zt4.configure(TC_CLOCK_PRESCALER_DIV8, // prescaler
                 TC_COUNTER_SIZE_8BIT,   // bit width of timer/counter

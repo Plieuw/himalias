@@ -51,17 +51,17 @@ static const OcRange OC_R_CH3  = { 97.0f + OC_SHIFT, 103.0f + OC_SHIFT };
 
 struct OcVoice {
   // ---- set by ocControl (loop)
-  volatile float a1, a2, a3, k;     // band-pass (TPT state variable filter)
-  volatile float half_T;            // half a period in samples (jet travel at nominal breath)
-  volatile float bnom;              // in-tune breath for this note
-  volatile float b_target;          // breath while the gate is held
-  volatile float noise;             // turbulence
+  float a1, a2, a3, k;     // band-pass (TPT state variable filter)
+  float half_T;            // half a period in samples (jet travel at nominal breath)
+  float bnom;              // in-tune breath for this note
+  float b_target;          // breath while the gate is held
+  float noise;             // turbulence
   volatile bool  gate;
   volatile uint32_t onset_req;      // count up = tongue a new note
-  volatile float level;             // mix level
-  volatile float vib_inc;           // vibrato phase increment
+  float level;             // mix level
+  float vib_inc;           // vibrato phase increment
   volatile uint32_t onset_delay;    // ensemble: samples late after the tongue
-  volatile float g, dg;             // filter g and dg per unit of frequency ratio (pitch bends)
+  float g, dg;             // filter g and dg per unit of frequency ratio (pitch bends)
 
   // ---- audio state
   float ic1, ic2;
@@ -78,7 +78,7 @@ struct OcVoice {
 // the "secret" sparkle: a rising broken chord of small bells (own figure)
 #define OC_SPARK_N 7
 struct OcSparkle {
-  volatile float hz[OC_SPARK_N];
+  float hz[OC_SPARK_N];
   volatile uint32_t req;
   uint32_t seen, t;
   float ph[OC_SPARK_N], ph2[OC_SPARK_N], amp[OC_SPARK_N];
@@ -95,26 +95,26 @@ static const uint8_t OC_FX_OF_MODEL[OC_MODELS] = { 2, 0, 4, 3, 5, 1, 6 };
 
 struct Ocarina {
   // ---- controls (written in loop)
-  volatile int   model;
-  volatile float midi;          // played note (knob + CV, or root + melody)
-  volatile float harm;          // duet: harmony interval in semitones (negative)
-  volatile float dyn;           // breath knob 0 ... 1 (0.5 = in tune)
-  volatile float timbre;        // 0 = sweet / pure ... 1 = airy / reedy
+  int   model;
+  float midi;          // played note (knob + CV, or root + melody)
+  float harm;          // duet: harmony interval in semitones (negative)
+  float dyn;           // breath knob 0 ... 1 (0.5 = in tune)
+  float timbre;        // 0 = sweet / pure ... 1 = airy / reedy
   volatile bool  gate;
   volatile uint32_t tongue;     // count up = tongued note (gate edge / melody)
-  volatile float cv_mul;        // breath CV multiplier (0.6 ... 1), audio rate
-  volatile bool  reverb;
+  float cv_mul;        // breath CV multiplier (0.6 ... 1), audio rate
+  bool  reverb;
   // ---- adaptive playing (set in loop just before a tongue / slide / release)
-  volatile float x_scoop;       // start of the bend into a note (cent)
-  volatile float x_scoop_rate;  // per sample
-  volatile float x_grace;       // flick from above (cent) ...
-  volatile uint32_t x_grace_n;  // ... for this many samples
-  volatile float x_wobble;      // pitch vibrato on held notes (cent)
-  volatile float x_fall;        // fall at the release (cent)
-  volatile float x_fall_rate;   // per sample
-  volatile float x_rel;         // release rate (per sample)
+  float x_scoop;       // start of the bend into a note (cent)
+  float x_scoop_rate;  // per sample
+  float x_grace;       // flick from above (cent) ...
+  uint32_t x_grace_n;  // ... for this many samples
+  float x_wobble;      // pitch vibrato on held notes (cent)
+  float x_fall;        // fall at the release (cent)
+  float x_fall_rate;   // per sample
+  float x_rel;         // release rate (per sample)
   volatile uint32_t slide;      // count up = slurred note with a slide (x_scoop)
-  volatile float wind;          // wind modulation -1 ... 1 (also on the analog noise out)
+  float wind;          // wind modulation -1 ... 1 (also on the analog noise out)
   OcSparkle sp;
   // ---- internal
   OcVoice  v[OC_VOICES];
