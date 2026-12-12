@@ -1,5 +1,10 @@
 # Changelog
 
+## Ocarina v0.7.0-beta
+
+- **Chip:** CMCC-instructiecache aan bij het opstarten; `volatile` weg van de DSP-velden (uitvoer bit-exact gelijk). Optionele hardware-sampleklok via EVSYS (`HIMALIA_DAC_EVENT_CLOCK`, standaard uit, nog niet op het bord getest).
+- **Link / Zelda:** een "fairy"-sparkle bij het opstarten, en een eigen "item get"-fanfare bij elk nieuw model (het ratchet-model). Alles is origineel; er zijn geen Nintendo-melodieën of -data gebruikt.
+
 ## v1.0.0-beta
 
 **Wavetables vervangen door resonator-modellen** (physical modelling), 5 modellen op de ratchet-knop:

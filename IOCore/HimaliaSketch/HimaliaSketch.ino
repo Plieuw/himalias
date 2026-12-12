@@ -51,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.6.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.7.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -763,6 +763,9 @@ static void ocKnobRange(int model, float &lo, float &hi) {
 }
 
 void loop() {
+  // "Fairy" chime on power-up: the start screen of every game
+  static bool booted = false;
+  if(!booted){ booted = true; ocSparkle(84.0f, false); }
 
   // CLOCK RATE knob = breath: soft ... loud (centre = in tune)
   uint16_t breath_poti = adc51.readAnalog(PB02,ADC_Channel14,false);
@@ -791,6 +794,7 @@ void loop() {
     __disable_irq();
     oc.model = model;
     ocClear(oc);
+    ocSparkle(84.0f + 2.0f * (float)model, (model & 1) != 0);   // "item get": each model its own fanfare
     __enable_irq();
   }
 
