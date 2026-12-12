@@ -1,5 +1,9 @@
 # Changelog
 
+## Ocarina v0.8.0-beta
+
+- **Hartjes:** elke gevonden geheim-sparkle telt mee. Elke 5 geheimen geeft een hart erbij (3 bij start, maximaal 12). Bij een modelwissel knippert PA23 zoveel keer als je hartjes hebt.
+
 ## Ocarina v0.7.0-beta
 
 - **Chip:** CMCC-instructiecache aan bij het opstarten; `volatile` weg van de DSP-velden (uitvoer bit-exact gelijk). Optionele hardware-sampleklok via EVSYS (`HIMALIA_DAC_EVENT_CLOCK`, standaard uit, nog niet op het bord getest).

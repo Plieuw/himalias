@@ -51,7 +51,7 @@
 //   - unused libraries removed (Wire, SdFat, Adafruit_SPIFlash)
 //   - sample tune jack: correct pin (PB06) is switched to analog mode
 //
-#define HIMALIA_FW_VERSION "0.7.0-ocarina-beta"
+#define HIMALIA_FW_VERSION "0.8.0-ocarina-beta"
 
 #include "wiring_private.h"
 #include "Adafruit_ZeroTimer.h"
@@ -762,10 +762,32 @@ static void ocKnobRange(int model, float &lo, float &hi) {
   }
 }
 
+// ---- gamify: secrets found give hearts. Every 5 secrets adds a heart container
+// (3 at the start, 12 at most). A model change blinks the hearts on PA23.
+static uint16_t secrets = 0;
+static uint8_t  blink_left = 0;
+static uint32_t blink_next = 0;
+static void secretFound(float key_midi, bool minor) {   // a phrase came home: a secret
+  if(secrets < 60000) secrets++;
+  ocSparkle(key_midi, minor);
+}
+static uint8_t heartCount() {
+  uint16_t h = 3 + secrets / 5;
+  return (uint8_t)(h > 12 ? 12 : h);
+}
+static void heartBlink() {                               // called from loop(), not from the ISR
+  if(!blink_left) return;
+  if((int32_t)(millis() - blink_next) < 0) return;
+  blink_next = millis() + 120;
+  blink_left--;
+  digitalWrite(PA23, (blink_left & 1) ? HIGH : LOW);     // last step leaves it off
+}
+
 void loop() {
   // "Fairy" chime on power-up: the start screen of every game
   static bool booted = false;
   if(!booted){ booted = true; ocSparkle(84.0f, false); }
+  heartBlink();
 
   // CLOCK RATE knob = breath: soft ... loud (centre = in tune)
   uint16_t breath_poti = adc51.readAnalog(PB02,ADC_Channel14,false);
@@ -795,6 +817,7 @@ void loop() {
     oc.model = model;
     ocClear(oc);
     ocSparkle(84.0f + 2.0f * (float)model, (model & 1) != 0);   // "item get": each model its own fanfare
+    blink_left = 2 * heartCount();                             // show the hearts
     __enable_irq();
   }
 
@@ -858,7 +881,7 @@ void loop() {
         sq_TRS[0] = 3.0f; sq_TRS[4] = 3.0f;               // squares: your note stops, chord stays
       }
       if(exprSparkle(ex, now))                            // phrase came home: sparkle
-        ocSparkle(84.0f + (float)ex.key, false);
+        secretFound(84.0f + (float)ex.key, false);
     }
 
     // PHRASE trigger in: the phrase ends here, the next note starts a new one.
@@ -875,7 +898,7 @@ void loop() {
       if(exprPhrase(ex, now))
         {
           const bool scaleB = !(PORT->Group[PORTA].IN.reg & (1ul << 21));
-          ocSparkle(melody_mode ? oc_key + (float)zh.key_off : 84.0f + (float)ex.key, melody_mode && !scaleB);
+          secretFound(melody_mode ? oc_key + (float)zh.key_off : 84.0f + (float)ex.key, melody_mode && !scaleB);
         }
     }
   }
